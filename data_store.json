@@ -5166,36 +5166,7 @@
       "whatsappVoucherSentAt": "2026-10-15T10:24:13.659Z"
     }
   ],
-  "users": [
-    {
-      "id": "usr-admin-1",
-      "name": "Aston Admin",
-      "email": "admin@astonholidays.com",
-      "role": "admin",
-      "password": "admin"
-    },
-    {
-      "id": "usr-staff-1",
-      "name": "Staff Executive",
-      "email": "staff@astonholidays.com",
-      "role": "staff",
-      "password": "staff"
-    },
-    {
-      "id": "usr-jithin-1",
-      "name": "Jithin KB (Aston Holidays)",
-      "email": "jithinkb147@gmail.com",
-      "role": "admin",
-      "password": "admin123"
-    },
-    {
-      "id": "usr-jithin-2",
-      "name": "Jithin KB (Aston Holidays)",
-      "email": "jithinkb147@gmail.com",
-      "role": "admin",
-      "password": "admin"
-    }
-  ],
+  "users": [],
   "settings": {
     "heroTitle": "Romantic Getaways, Private Pool Villas & Historic Wayanad Escapes",
     "heroSubtitle": "Explore handpicked stays across Padinjarathara, Vythiri, and Meppadi. Get instant 12-page brochures with high-res photos and transparent rates sent directly to your WhatsApp.",
@@ -5215,12 +5186,12 @@
     "footerLogoColor": "white"
   },
   "integration": {
-    "whatsappAppBaseUrl": "http://localhost:3001",
+    "whatsappAppBaseUrl": "",
     "whatsappWebhookPath": "/api/send-message",
-    "outboundApiKey": "aston_sec_live_9f7a8b3e2c1d",
-    "outboundSecret": "aston_webhook_secret_99812",
-    "inboundApiKey": "aston_sec_live_9f7a8b3e2c1d",
-    "inboundSecret": "aston_webhook_secret_99812",
+    "outboundApiKey": "",
+    "outboundSecret": "",
+    "inboundApiKey": "",
+    "inboundSecret": "",
     "securityMode": "strict",
     "rateLimitPerMinute": 120,
     "allowedIps": [],

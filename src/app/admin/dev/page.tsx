@@ -356,14 +356,29 @@ export default function AdminDevPage() {
     }
   };
 
-  const handleUnlockStudio = () => {
+  const handleUnlockStudio = async () => {
     const key = passkeyInput.trim();
-    if (key === "aston@admin2026" || key === "admin" || key === "admin123" || key === "ams.5816") {
+    if (!key) {
+      setPasskeyError("Please enter your Super Admin passkey or admin account password.");
+      return;
+    }
+    try {
+      const verifyRes = await fetch("/api/v1/dev/code-studio", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ passkey: key, moduleName: "verify_only" })
+      });
+      if (!verifyRes.ok) {
+        const errData = await verifyRes.json().catch(() => ({}));
+        setPasskeyError(errData.error || "Invalid Master Key. Verification failed.");
+        return;
+      }
       setStudioUnlocked(true);
       setPasskeyError("");
       fetchStudioData();
-    } else {
-      setPasskeyError("Invalid Master Key. Please enter the authorized Super Admin passkey.");
+    } catch {
+      setPasskeyError("Unable to verify Super Admin passkey.");
     }
   };
 
@@ -396,7 +411,7 @@ export default function AdminDevPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          passkey: passkeyInput || "admin",
+          passkey: passkeyInput,
           moduleName: studioModule,
           rawJson: studioCode
         })
@@ -1324,7 +1339,7 @@ export default function AdminDevPage() {
                     <Lock className="w-4 h-4" /> Unlock Live Code Studio
                   </button>
                   <p className="text-[11px] text-stone-500">
-                    Default passkey: <code className="text-emerald-400/80 font-mono">aston@admin2026</code> or master admin password.
+                    Enter your configured <code className="text-emerald-400/80 font-mono">SUPER_ADMIN_PASSKEY</code> or your verified admin password.
                   </p>
                 </div>
               </div>

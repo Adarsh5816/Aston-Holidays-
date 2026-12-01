@@ -3,7 +3,8 @@ export interface User {
   name: string;
   email: string;
   role: "admin" | "staff";
-  password?: string;
+  passwordHash?: string;
+  isActive?: boolean;
   avatar?: string;
 }
 
@@ -401,7 +402,7 @@ export interface RecommendationResponse {
 export interface ApiAuditLog {
   id: string;
   timestamp: string;
-  type: "inbound_recommend" | "outbound_voucher" | "diagnostic_ping";
+  type: "inbound_recommend" | "outbound_voucher" | "diagnostic_ping" | "security_alert";
   method: string;
   endpoint: string;
   clientIp?: string;
@@ -674,7 +675,8 @@ export interface ProtectedVideo {
   shareId: string;
   title: string;
   description?: string;
-  fileName: string; // Stored strictly inside private_videos/, never public/
+  fileName: string; // Stored strictly inside private_videos/ or private Supabase bucket, never public/
+  storageBackend?: "supabase" | "local";
   originalName: string;
   mimeType: string;
   fileSize: number;
@@ -682,7 +684,7 @@ export interface ProtectedVideo {
   isActive: boolean;
   views: number;
   blockedAttempts: number;
-  passcode?: string;
+  passcodeHash?: string;
   expiresAt?: string;
   createdAt: string;
   updatedAt?: string;

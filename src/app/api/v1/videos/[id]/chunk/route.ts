@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import fs from "fs";
-import path from "path";
 import { Store } from "@/lib/store";
+import { readProtectedVideoSlice } from "@/lib/storage";
 import {
-  PRIVATE_VIDEOS_DIR,
   VIDEO_STREAM_CHUNK_SIZE,
   encryptVideoChunk,
   isDownloaderToolRequest,
@@ -17,13 +15,12 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const video = Store.getProtectedVideoByShareId(id);
+  const video = await Store.getProtectedVideoByShareIdLive(id);
 
   if (!video) {
     return new NextResponse("Not Found", { status: 404 });
   }
 
-  // 1. Block direct URL opening (Sec-Fetch-Site: none), external referers, curl/yt-dlp/IDM/SaveFrom
   const toolCheck = isDownloaderToolRequest(req);
   if (toolCheck.blocked) {
     Store.incrementBlockedAttempt(video.shareId);
@@ -38,7 +35,6 @@ export async function GET(
     return new NextResponse("Link expired", { status: 410 });
   }
 
-  // 2. Verify signed ticket + browser UA binding + HttpOnly SameSite=Strict cookie
   const ticket = req.nextUrl.searchParams.get("t");
   const verification = verifyPlaybackTicket(req, video.shareId, ticket);
   if (!verification.valid || !verification.keyBuf || !verification.cipher) {
@@ -51,29 +47,19 @@ export async function GET(
     return new NextResponse("Invalid chunk index", { status: 400 });
   }
 
-  const filePath = path.join(PRIVATE_VIDEOS_DIR, video.fileName);
-  if (!fs.existsSync(filePath)) {
-    return new NextResponse("Media missing", { status: 404 });
-  }
-
-  const stat = fs.statSync(filePath);
   const start = chunkIndex * VIDEO_STREAM_CHUNK_SIZE;
-  if (start >= stat.size) {
-    return new NextResponse("Chunk out of range", { status: 416 });
+  const slice = await readProtectedVideoSlice(
+    video.fileName,
+    video.storageBackend,
+    start,
+    VIDEO_STREAM_CHUNK_SIZE
+  );
+  if (!slice) {
+    return new NextResponse("Chunk out of range or media missing", { status: 416 });
   }
 
-  const bytesToRead = Math.min(VIDEO_STREAM_CHUNK_SIZE, stat.size - start);
-  const plainBuf = Buffer.allocUnsafe(bytesToRead);
-  const fd = fs.openSync(filePath, "r");
-  try {
-    fs.readSync(fd, plainBuf, 0, bytesToRead, start);
-  } finally {
-    fs.closeSync(fd);
-  }
-
-  // Encrypt slice on-the-fly so no raw video bytes ever cross the wire
   const encryptedChunk = encryptVideoChunk(
-    plainBuf,
+    slice.buffer,
     verification.keyBuf,
     chunkIndex,
     verification.cipher
@@ -82,14 +68,14 @@ export async function GET(
   return new NextResponse(new Uint8Array(encryptedChunk), {
     status: 200,
     headers: {
-      // Intentionally opaque binary type (NOT video/mp4) so SaveFrom / IDM / browser grabbers ignore it
       "Content-Type": "application/octet-stream",
       "Content-Length": String(encryptedChunk.length),
       "Cache-Control": "no-store, no-cache, must-revalidate, private, max-age=0",
       "Pragma": "no-cache",
       "Expires": "0",
       "X-Content-Type-Options": "nosniff",
-      "X-Robots-Tag": "noindex, nofollow, noarchive"
+      "X-Robots-Tag": "noindex, nofollow, noarchive",
+      "Cross-Origin-Resource-Policy": "same-origin"
     }
   });
 }

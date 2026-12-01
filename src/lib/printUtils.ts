@@ -178,7 +178,13 @@ export async function printElementIsolated(elementId: string, documentTitle?: st
 
   const styleNodes = Array.from(document.querySelectorAll('link[rel="stylesheet"], style'));
   const stylesHtml = styleNodes.map(node => node.outerHTML).join("\n");
-  const title = documentTitle || "Aston Holidays Official Document";
+  const rawTitle = documentTitle || "Aston Holidays Official Document";
+  const title = rawTitle
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+  const safeBaseHref = `${window.location.origin.replace(/"/g, "&quot;")}/`;
 
   iframeDoc.open();
   iframeDoc.write(`
@@ -186,7 +192,7 @@ export async function printElementIsolated(elementId: string, documentTitle?: st
     <html lang="en">
       <head>
         <meta charset="utf-8" />
-        <base href="${window.location.origin}/" />
+        <base href="${safeBaseHref}" />
         <title>${title}</title>
         ${stylesHtml}
         <style>

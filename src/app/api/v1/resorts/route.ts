@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Store } from "@/lib/store";
 import { Resort } from "@/lib/types";
+import { requireAuth } from "@/lib/auth";
+import { parseWithSchema, resortSaveSchema } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
@@ -8,7 +10,6 @@ export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const code = url.searchParams.get("code");
 
-  // 7 Compulsory Automation Dimensions + Legacy Aliases
   const type = url.searchParams.get("type") || url.searchParams.get("accommodationType") || url.searchParams.get("category") || undefined;
   const guestType = url.searchParams.get("guestType") || undefined;
   const roomType = url.searchParams.get("roomType") || url.searchParams.get("stayPreference") || undefined;
@@ -26,7 +27,6 @@ export async function GET(req: NextRequest) {
   const children = url.searchParams.get("children") ? Number(url.searchParams.get("children")) : undefined;
   const query = url.searchParams.get("q") || undefined;
 
-  // Always fetch live resorts state from Supabase Dual-Vault
   const resorts = await Store.getResortsLive({
     collection,
     type,
@@ -59,14 +59,29 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireAuth(req, ["admin", "staff"]);
+  if (!auth.ok) return auth.response;
+
   try {
-    const body: Resort = await req.json();
-    if (!body.code || !body.name) {
-      return NextResponse.json({ error: "Code and Name are required" }, { status: 400 });
+    const rawBody = await req.json().catch(() => null);
+    const parsed = parseWithSchema(resortSaveSchema, rawBody);
+    if (!parsed.ok) {
+      return NextResponse.json({ error: parsed.error }, { status: 400 });
     }
-    const saved = await Store.saveResort(body);
+    const saved = await Store.saveResort(parsed.data as unknown as Resort);
     return NextResponse.json(saved, { status: 201 });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
+}
+
+export async function DELETE(req: NextRequest) {
+  const auth = await requireAuth(req, ["admin"]);
+  if (!auth.ok) return auth.response;
+
+  const url = new URL(req.url);
+  const id = url.searchParams.get("id") || url.searchParams.get("code");
+  if (!id) return NextResponse.json({ error: "ID or code required" }, { status: 400 });
+  const deleted = await Store.deleteResort(id);
+  return NextResponse.json({ success: deleted });
 }

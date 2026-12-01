@@ -31,18 +31,22 @@ export default function AdminSidebar() {
   const [isMobileOpen, setIsMobileOpen] = useState(false);
 
   useEffect(() => {
-    // Read session from cookie or default to admin
-    try {
-      const match = document.cookie.match(/aston_session=([^;]+)/);
-      if (match) {
-        setCurrentUser(JSON.parse(decodeURIComponent(match[1])));
-      } else {
-        setCurrentUser({ id: "1", name: "Aston Admin", email: "admin@astonholidays.com", role: "admin" });
-      }
-    } catch {
-      setCurrentUser({ id: "1", name: "Aston Admin", email: "admin@astonholidays.com", role: "admin" });
-    }
-  }, []);
+    let active = true;
+    fetch("/api/v1/auth", { cache: "no-store", credentials: "same-origin" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active) return;
+        if (data?.authenticated && data?.user) {
+          setCurrentUser(data.user);
+        } else {
+          router.push("/login");
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   // Auto-close sidebar on route change
   useEffect(() => {
@@ -55,20 +59,24 @@ export default function AdminSidebar() {
     router.push("/login");
   };
 
-  const navItems = [
-    { label: "Dashboard", href: "/admin", icon: LayoutDashboard },
-    { label: "Itinerary & Package Builder", href: "/admin/itineraries", icon: Compass },
-    { label: "Packages & Live Ticker", href: "/admin/packages", icon: Sparkles },
-    { label: "Resort API & Live Sync", href: "/admin/resort-sync", icon: Network },
-    { label: "Brochure & PDF Studio", href: "/admin/brochures", icon: FileText },
-    { label: "Invoices & Vouchers", href: "/admin/invoices", icon: ReceiptText },
-    { label: "Leads CRM", href: "/admin/leads", icon: Users },
-    { label: "Resort Inventory", href: "/admin/resorts", icon: Building2 },
-    { label: "Protected Video Vault", href: "/admin/videos", icon: Video },
-    { label: "Site Customizer", href: "/admin/customizer", icon: Palette },
-    { label: "Developer Hub", href: "/admin/dev", icon: Terminal },
-    { label: "Integration Guide", href: "/admin/help", icon: HelpCircle },
+  const allNavItems = [
+    { label: "Dashboard", href: "/admin", icon: LayoutDashboard, adminOnly: false },
+    { label: "Itinerary & Package Builder", href: "/admin/itineraries", icon: Compass, adminOnly: false },
+    { label: "Packages & Live Ticker", href: "/admin/packages", icon: Sparkles, adminOnly: false },
+    { label: "Resort API & Live Sync", href: "/admin/resort-sync", icon: Network, adminOnly: false },
+    { label: "Brochure & PDF Studio", href: "/admin/brochures", icon: FileText, adminOnly: false },
+    { label: "Invoices & Vouchers", href: "/admin/invoices", icon: ReceiptText, adminOnly: false },
+    { label: "Leads CRM", href: "/admin/leads", icon: Users, adminOnly: false },
+    { label: "Resort Inventory", href: "/admin/resorts", icon: Building2, adminOnly: false },
+    { label: "Protected Video Vault", href: "/admin/videos", icon: Video, adminOnly: false },
+    { label: "Site Customizer", href: "/admin/customizer", icon: Palette, adminOnly: true },
+    { label: "Developer Hub", href: "/admin/dev", icon: Terminal, adminOnly: true },
+    { label: "Integration Guide", href: "/admin/help", icon: HelpCircle, adminOnly: false },
   ];
+
+  const navItems = allNavItems.filter(
+    (item) => !item.adminOnly || currentUser?.role === "admin"
+  );
 
   const currentItem = navItems.find((item) => item.href === pathname);
 

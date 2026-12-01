@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
+import { resolveSafePath } from "@/lib/security";
 
+// Intentionally exclude .svg from inline serving to prevent stored XSS
 const MIME_MAP: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -9,25 +11,25 @@ const MIME_MAP: Record<string, string> = {
   ".webp": "image/webp",
   ".avif": "image/avif",
   ".gif": "image/gif",
-  ".svg": "image/svg+xml",
-  ".mp4": "video/mp4",
+  ".heic": "image/heic",
+  ".bmp": "image/bmp",
   ".pdf": "application/pdf"
 };
 
 export async function GET(
-  req: NextRequest,
+  _req: NextRequest,
   context: { params: Promise<{ path: string[] }> }
 ) {
   try {
     const { path: pathSegments } = await context.params;
-    if (!pathSegments || pathSegments.length === 0) {
-      return new NextResponse("Not Found", { status: 404 });
+    const baseDir = path.join(process.cwd(), "public", "uploads");
+    const safeCheck = resolveSafePath(baseDir, pathSegments);
+
+    if (!safeCheck.safe) {
+      return new NextResponse("Forbidden", { status: 403 });
     }
 
-    // Prevent directory traversal
-    const safeSegments = pathSegments.map((p) => p.replace(/\.\./g, ""));
-    const filePath = path.join(process.cwd(), "public", "uploads", ...safeSegments);
-
+    const filePath = safeCheck.fullPath;
     if (!fs.existsSync(filePath)) {
       return new NextResponse("File Not Found", { status: 404 });
     }
@@ -38,7 +40,11 @@ export async function GET(
     }
 
     const ext = path.extname(filePath).toLowerCase();
-    const contentType = MIME_MAP[ext] || "application/octet-stream";
+    const contentType = MIME_MAP[ext];
+    if (!contentType) {
+      return new NextResponse("Unsupported Media Type", { status: 415 });
+    }
+
     const fileBuffer = fs.readFileSync(filePath);
 
     return new NextResponse(fileBuffer, {
@@ -47,7 +53,7 @@ export async function GET(
         "Content-Type": contentType,
         "Content-Length": stat.size.toString(),
         "Cache-Control": "public, max-age=31536000, immutable",
-        "Accept-Ranges": "bytes"
+        "X-Content-Type-Options": "nosniff"
       }
     });
   } catch (err: any) {

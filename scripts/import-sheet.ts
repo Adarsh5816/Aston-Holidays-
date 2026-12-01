@@ -271,11 +271,18 @@ async function main() {
     console.log("Updated data_store.json with all", importedResorts.length, "resorts!");
   }
 
-  // 2. Upsert into Supabase
-  const SUPABASE_URL = "https://lqimlancvbluqrxlxoem.supabase.co";
-  const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxxaW1sYW5jdmJsdXFyeGx4b2VtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIyMzYwNDEsImV4cCI6MjEwNzgxMjA0MX0.tw2M1g8_HQ3x9zy9BIuURBoKutt9TRW7Lqps7g1gVUs";
+  // 2. Upsert into Supabase (using environment credentials only)
+  const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-  const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+  if (!SUPABASE_URL || !SUPABASE_KEY) {
+    console.warn("Skipping Supabase upsert: NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not set.");
+    return;
+  }
+
+  const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
 
   console.log("Upserting all resorts into Supabase cloud database...");
   for (const r of importedResorts) {

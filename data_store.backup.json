@@ -5166,36 +5166,7 @@
       "whatsappVoucherSentAt": "2026-10-15T10:24:13.659Z"
     }
   ],
-  "users": [
-    {
-      "id": "usr-admin-1",
-      "name": "Aston Admin",
-      "email": "admin@astonholidays.com",
-      "role": "admin",
-      "password": "admin"
-    },
-    {
-      "id": "usr-staff-1",
-      "name": "Staff Executive",
-      "email": "staff@astonholidays.com",
-      "role": "staff",
-      "password": "staff"
-    },
-    {
-      "id": "usr-jithin-1",
-      "name": "Jithin KB (Aston Holidays)",
-      "email": "jithinkb147@gmail.com",
-      "role": "admin",
-      "password": "admin123"
-    },
-    {
-      "id": "usr-jithin-2",
-      "name": "Jithin KB (Aston Holidays)",
-      "email": "jithinkb147@gmail.com",
-      "role": "admin",
-      "password": "admin"
-    }
-  ],
+  "users": [],
   "settings": {
     "heroTitle": "Romantic Getaways, Private Pool Villas & Historic Wayanad Escapes",
     "heroSubtitle": "Explore handpicked stays across Padinjarathara, Vythiri, and Meppadi. Get instant 12-page brochures with high-res photos and transparent rates sent directly to your WhatsApp.",
@@ -5215,12 +5186,12 @@
     "footerLogoColor": "white"
   },
   "integration": {
-    "whatsappAppBaseUrl": "http://localhost:3001",
+    "whatsappAppBaseUrl": "",
     "whatsappWebhookPath": "/api/send-message",
-    "outboundApiKey": "aston_sec_live_9f7a8b3e2c1d",
-    "outboundSecret": "aston_webhook_secret_99812",
-    "inboundApiKey": "aston_sec_live_9f7a8b3e2c1d",
-    "inboundSecret": "aston_webhook_secret_99812",
+    "outboundApiKey": "",
+    "outboundSecret": "",
+    "inboundApiKey": "",
+    "inboundSecret": "",
     "securityMode": "strict",
     "rateLimitPerMinute": 120,
     "allowedIps": [],
@@ -5394,6 +5365,101 @@
       "durationMs": 28,
       "status": "success",
       "summary": "Recommendation query matched 8 resorts for Ananya Sharma"
+    },
+    {
+      "id": "log-1796132810660-l0gxy",
+      "timestamp": "2026-12-01T13:46:50.660Z",
+      "type": "security_alert",
+      "method": "POST",
+      "endpoint": "http://169.254.169.254/latest/meta-data/api/send-message",
+      "statusCode": 403,
+      "durationMs": 0,
+      "status": "blocked",
+      "summary": "Blocked unsafe outbound SSRF target: Outbound URL must use HTTPS (HTTP localhost only allowed in dev with ALLOW_LOCAL_WEBHOOKS=true)"
+    },
+    {
+      "id": "log-1796132810693-x7y9w",
+      "timestamp": "2026-12-01T13:46:50.693Z",
+      "type": "security_alert",
+      "method": "POST",
+      "endpoint": "/api/v1/resort-sync/webhook",
+      "clientIp": "::1",
+      "statusCode": 401,
+      "durationMs": 0,
+      "status": "blocked",
+      "summary": "Rejected unsigned/invalid resort webhook for AH-112: Missing x-webhook-signature header"
+    },
+    {
+      "id": "log-1796132810723-6lh8y",
+      "timestamp": "2026-12-01T13:46:50.723Z",
+      "type": "inbound_recommend",
+      "method": "POST",
+      "endpoint": "/api/v1/resort-sync/webhook",
+      "clientIp": "::1",
+      "statusCode": 200,
+      "durationMs": 5,
+      "status": "success",
+      "summary": "Verified PMS webhook from AH-112: INVENTORY_UPDATE"
+    },
+    {
+      "id": "log-1796132810776-8ml4r",
+      "timestamp": "2026-12-01T13:46:50.776Z",
+      "type": "security_alert",
+      "method": "POST",
+      "endpoint": "/api/v1/auth",
+      "clientIp": "203.0.113.55",
+      "statusCode": 401,
+      "durationMs": 0,
+      "status": "blocked",
+      "summary": "Failed login attempt for nobody@example.com"
+    },
+    {
+      "id": "log-1796132810807-tefo3",
+      "timestamp": "2026-12-01T13:46:50.807Z",
+      "type": "security_alert",
+      "method": "POST",
+      "endpoint": "/api/v1/auth",
+      "clientIp": "203.0.113.55",
+      "statusCode": 401,
+      "durationMs": 0,
+      "status": "blocked",
+      "summary": "Failed login attempt for nobody@example.com"
+    },
+    {
+      "id": "log-1796132810824-8wxuh",
+      "timestamp": "2026-12-01T13:46:50.824Z",
+      "type": "security_alert",
+      "method": "POST",
+      "endpoint": "/api/v1/auth",
+      "clientIp": "203.0.113.55",
+      "statusCode": 401,
+      "durationMs": 0,
+      "status": "blocked",
+      "summary": "Failed login attempt for nobody@example.com"
+    },
+    {
+      "id": "log-1796132810841-uzwdd",
+      "timestamp": "2026-12-01T13:46:50.841Z",
+      "type": "security_alert",
+      "method": "POST",
+      "endpoint": "/api/v1/auth",
+      "clientIp": "203.0.113.55",
+      "statusCode": 401,
+      "durationMs": 0,
+      "status": "blocked",
+      "summary": "Failed login attempt for nobody@example.com"
+    },
+    {
+      "id": "log-1796132810857-b237f",
+      "timestamp": "2026-12-01T13:46:50.857Z",
+      "type": "security_alert",
+      "method": "POST",
+      "endpoint": "/api/v1/auth",
+      "clientIp": "203.0.113.55",
+      "statusCode": 401,
+      "durationMs": 0,
+      "status": "blocked",
+      "summary": "Failed login attempt for nobody@example.com"
     }
   ],
   "packages": [
@@ -5994,8 +6060,8 @@
       "webhookUrl": "https://astonholidays.com/api/v1/resort-sync/webhook?resort=AH-112",
       "syncFrequencyMinutes": 5,
       "status": "Connected",
-      "lastSyncAt": "2026-10-22T04:58:06.085Z",
-      "lastLatencyMs": 42,
+      "lastSyncAt": "2026-12-01T13:46:50.714Z",
+      "lastLatencyMs": 78,
       "autoConfirmRequests": true,
       "notes": "Direct 2-way sync with resort PMS. Live inventory and instant confirmation enabled."
     },
@@ -6111,6 +6177,15 @@
   ],
   "resortSyncLogs": [
     {
+      "id": "log-1796132810714",
+      "timestamp": "2026-12-01T13:46:50.714Z",
+      "resortCode": "AH-112",
+      "action": "AVAILABILITY_SYNC",
+      "status": "SUCCESS",
+      "latencyMs": 78,
+      "message": "Refreshed live calendar inventory for AH-112. 14 blocks synchronized."
+    },
+    {
       "id": "log-1",
       "timestamp": "2026-10-22T04:58:06.086Z",
       "resortCode": "AH-112",
@@ -6149,7 +6224,7 @@
       "status": "Available",
       "liveTariff": 12500,
       "b2bRate": 9500,
-      "lastUpdated": "2026-10-22T05:01:06.086Z"
+      "lastUpdated": "2026-12-01T13:46:50.714Z"
     },
     {
       "resortCode": "AH-121",
@@ -6197,7 +6272,7 @@
       "status": "Available",
       "liveTariff": 12500,
       "b2bRate": 9500,
-      "lastUpdated": "2026-10-22T05:01:06.086Z"
+      "lastUpdated": "2026-12-01T13:46:50.714Z"
     },
     {
       "resortCode": "AH-121",
@@ -6245,7 +6320,7 @@
       "status": "Sold Out",
       "liveTariff": 14000,
       "b2bRate": 9500,
-      "lastUpdated": "2026-10-22T05:01:06.086Z"
+      "lastUpdated": "2026-12-01T13:46:50.714Z"
     },
     {
       "resortCode": "AH-121",
@@ -6293,7 +6368,7 @@
       "status": "Sold Out",
       "liveTariff": 14000,
       "b2bRate": 9500,
-      "lastUpdated": "2026-10-22T05:01:06.086Z"
+      "lastUpdated": "2026-12-01T13:46:50.714Z"
     },
     {
       "resortCode": "AH-121",
@@ -6341,7 +6416,7 @@
       "status": "Available",
       "liveTariff": 12500,
       "b2bRate": 9500,
-      "lastUpdated": "2026-10-22T05:01:06.086Z"
+      "lastUpdated": "2026-12-01T13:46:50.714Z"
     },
     {
       "resortCode": "AH-121",
@@ -6389,7 +6464,7 @@
       "status": "Available",
       "liveTariff": 12500,
       "b2bRate": 9500,
-      "lastUpdated": "2026-10-22T05:01:06.086Z"
+      "lastUpdated": "2026-12-01T13:46:50.714Z"
     },
     {
       "resortCode": "AH-121",
@@ -6437,7 +6512,7 @@
       "status": "Available",
       "liveTariff": 12500,
       "b2bRate": 9500,
-      "lastUpdated": "2026-10-22T05:01:06.086Z"
+      "lastUpdated": "2026-12-01T13:46:50.714Z"
     },
     {
       "resortCode": "AH-121",
@@ -6485,7 +6560,7 @@
       "status": "Available",
       "liveTariff": 12500,
       "b2bRate": 9500,
-      "lastUpdated": "2026-10-22T05:01:06.086Z"
+      "lastUpdated": "2026-12-01T13:46:50.714Z"
     },
     {
       "resortCode": "AH-121",
@@ -6533,7 +6608,7 @@
       "status": "Available",
       "liveTariff": 12500,
       "b2bRate": 9500,
-      "lastUpdated": "2026-10-22T05:01:06.086Z"
+      "lastUpdated": "2026-12-01T13:46:50.714Z"
     },
     {
       "resortCode": "AH-121",
@@ -6581,7 +6656,7 @@
       "status": "Sold Out",
       "liveTariff": 14000,
       "b2bRate": 9500,
-      "lastUpdated": "2026-10-22T05:01:06.087Z"
+      "lastUpdated": "2026-12-01T13:46:50.714Z"
     },
     {
       "resortCode": "AH-121",
@@ -6629,7 +6704,7 @@
       "status": "Sold Out",
       "liveTariff": 14000,
       "b2bRate": 9500,
-      "lastUpdated": "2026-10-22T05:01:06.087Z"
+      "lastUpdated": "2026-12-01T13:46:50.714Z"
     },
     {
       "resortCode": "AH-121",
@@ -6677,7 +6752,7 @@
       "status": "Available",
       "liveTariff": 12500,
       "b2bRate": 9500,
-      "lastUpdated": "2026-10-22T05:01:06.087Z"
+      "lastUpdated": "2026-12-01T13:46:50.714Z"
     },
     {
       "resortCode": "AH-121",
@@ -6725,7 +6800,7 @@
       "status": "Available",
       "liveTariff": 12500,
       "b2bRate": 9500,
-      "lastUpdated": "2026-10-22T05:01:06.087Z"
+      "lastUpdated": "2026-12-01T13:46:50.714Z"
     },
     {
       "resortCode": "AH-121",
@@ -6773,7 +6848,7 @@
       "status": "Available",
       "liveTariff": 12500,
       "b2bRate": 9500,
-      "lastUpdated": "2026-10-22T05:01:06.087Z"
+      "lastUpdated": "2026-12-01T13:46:50.714Z"
     },
     {
       "resortCode": "AH-121",

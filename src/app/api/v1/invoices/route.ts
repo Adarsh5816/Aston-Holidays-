@@ -1,10 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Store } from "@/lib/store";
 import { Invoice } from "@/lib/types";
+import { requireAuth } from "@/lib/auth";
+import { invoiceSaveSchema, parseWithSchema } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  const auth = await requireAuth(req, ["admin", "staff"]);
+  if (!auth.ok) return auth.response;
+
   const url = new URL(req.url);
   const id = url.searchParams.get("id");
   if (id) {
@@ -17,11 +22,17 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireAuth(req, ["admin", "staff"]);
+  if (!auth.ok) return auth.response;
+
   try {
-    const body: Invoice = await req.json();
-    if (!body.customerName || !body.resortCode) {
-      return NextResponse.json({ error: "Customer name and resort code are required" }, { status: 400 });
+    const rawBody = await req.json().catch(() => null);
+    const parsed = parseWithSchema(invoiceSaveSchema, rawBody);
+    if (!parsed.ok) {
+      return NextResponse.json({ error: parsed.error }, { status: 400 });
     }
+
+    const body = parsed.data as unknown as Invoice;
     if (!body.id) {
       body.id = "inv-" + Date.now();
     }
@@ -36,6 +47,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const auth = await requireAuth(req, ["admin"]);
+  if (!auth.ok) return auth.response;
+
   const url = new URL(req.url);
   const id = url.searchParams.get("id");
   if (!id) return NextResponse.json({ error: "ID required" }, { status: 400 });

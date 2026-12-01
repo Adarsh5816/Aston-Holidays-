@@ -1,10 +1,23 @@
 -- ================================================================
--- ASTON HOLIDAYS DATABASE SCHEMA (SUPABASE POSTGRESQL)
--- Run this in your Supabase SQL Editor:
--- https://supabase.com/dashboard/project/lqimlancvbluqrxlxoem/sql/new
+-- ASTON HOLIDAYS HARDENED DATABASE SCHEMA (SUPABASE POSTGRESQL)
+-- Run in Supabase SQL Editor. All sensitive operations require
+-- SUPABASE_SERVICE_ROLE_KEY on the Next.js server; anonymous
+-- write access and open "Allow all" policies are removed.
 -- ================================================================
 
--- 1. Resorts Table
+-- 1. Users Table (Hashed Credentials & RBAC)
+CREATE TABLE IF NOT EXISTS public.users (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT UNIQUE NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('admin', 'staff')),
+  password_hash TEXT NOT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+
+-- 2. Resorts Table
 CREATE TABLE IF NOT EXISTS public.resorts (
   id TEXT PRIMARY KEY,
   code TEXT UNIQUE NOT NULL,
@@ -35,10 +48,24 @@ CREATE TABLE IF NOT EXISTS public.resorts (
   overview TEXT,
   inclusions JSONB DEFAULT '[]'::jsonb,
   exclusions JSONB DEFAULT '[]'::jsonb,
+  types JSONB DEFAULT '[]'::jsonb,
+  guest_types JSONB DEFAULT '[]'::jsonb,
+  guest_type TEXT,
+  room_type TEXT,
+  price_range TEXT,
+  ambiance JSONB DEFAULT '[]'::jsonb,
+  categories JSONB DEFAULT '[]'::jsonb,
+  stay_type TEXT,
+  rooms_provided_type TEXT,
+  budget_category TEXT,
+  rates JSONB,
+  rooms_available_count TEXT,
+  dormitory_details TEXT,
+  curated_collections JSONB DEFAULT '[]'::jsonb,
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
--- 2. Leads Table (WhatsApp inquiries & Website CRM)
+-- 3. Leads Table (Private CRM)
 CREATE TABLE IF NOT EXISTS public.leads (
   id TEXT PRIMARY KEY,
   lead_number TEXT NOT NULL,
@@ -63,7 +90,7 @@ CREATE TABLE IF NOT EXISTS public.leads (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
--- 3. Invoices & Stay Vouchers Table
+-- 4. Invoices & Stay Vouchers Table (Private)
 CREATE TABLE IF NOT EXISTS public.invoices (
   id TEXT PRIMARY KEY,
   invoice_number TEXT UNIQUE NOT NULL,
@@ -94,10 +121,14 @@ CREATE TABLE IF NOT EXISTS public.invoices (
   notes TEXT,
   whatsapp_voucher_sent BOOLEAN DEFAULT false,
   whatsapp_voucher_sent_at TIMESTAMPTZ,
+  is_locked BOOLEAN DEFAULT false,
+  locked_reason TEXT,
+  version INTEGER DEFAULT 1,
+  versions JSONB DEFAULT '[]'::jsonb,
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
--- 4. Site Settings & Visual Customizer
+-- 5. Site Settings (Public Read, Server-Only Write)
 CREATE TABLE IF NOT EXISTS public.site_settings (
   id TEXT PRIMARY KEY DEFAULT 'global',
   hero_title TEXT,
@@ -116,7 +147,7 @@ CREATE TABLE IF NOT EXISTS public.site_settings (
   updated_at TIMESTAMPTZ DEFAULT now()
 );
 
--- 5. Developer & Integration Settings
+-- 6. Integration Config (Private Secrets - Server-Only)
 CREATE TABLE IF NOT EXISTS public.integration_config (
   id TEXT PRIMARY KEY DEFAULT 'global',
   whatsapp_app_base_url TEXT,
@@ -139,7 +170,7 @@ CREATE TABLE IF NOT EXISTS public.integration_config (
   updated_at TIMESTAMPTZ DEFAULT now()
 );
 
--- 6. Cyber Threat & API Audit Logs Table
+-- 7. Security Audit Logs (Private - Server-Only)
 CREATE TABLE IF NOT EXISTS public.audit_logs (
   id TEXT PRIMARY KEY,
   timestamp TIMESTAMPTZ DEFAULT now(),
@@ -154,36 +185,171 @@ CREATE TABLE IF NOT EXISTS public.audit_logs (
   payload_summary TEXT
 );
 
+-- 8. Catalog Content Tables (Packages, Blogs, Reviews, Bookings)
+CREATE TABLE IF NOT EXISTS public.packages (
+  id TEXT PRIMARY KEY,
+  category TEXT,
+  data JSONB NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.blogs (
+  id TEXT PRIMARY KEY,
+  slug TEXT UNIQUE NOT NULL,
+  data JSONB NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.reviews (
+  id TEXT PRIMARY KEY,
+  data JSONB NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.package_bookings (
+  id TEXT PRIMARY KEY,
+  booking_code TEXT UNIQUE NOT NULL,
+  package_title TEXT,
+  customer_name TEXT,
+  customer_phone TEXT,
+  start_date TEXT,
+  end_date TEXT,
+  net_payable NUMERIC,
+  advance_paid NUMERIC,
+  balance_due NUMERIC,
+  payment_status TEXT,
+  data JSONB NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+-- 9. Protected Video Vault Metadata (Private - Server-Only)
+CREATE TABLE IF NOT EXISTS public.protected_videos (
+  id TEXT PRIMARY KEY,
+  share_id TEXT UNIQUE NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT,
+  file_name TEXT NOT NULL,
+  storage_backend TEXT DEFAULT 'local',
+  original_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  file_size BIGINT NOT NULL,
+  watermark_text TEXT,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  views INTEGER NOT NULL DEFAULT 0,
+  blocked_attempts INTEGER NOT NULL DEFAULT 0,
+  passcode_hash TEXT,
+  expires_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+
+-- 10. Distributed Serverless Rate Limiting Table & Atomic RPC
+CREATE TABLE IF NOT EXISTS public.rate_limits (
+  key TEXT PRIMARY KEY,
+  count INTEGER NOT NULL DEFAULT 0,
+  reset_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE OR REPLACE FUNCTION public.check_rate_limit(
+  p_key TEXT,
+  p_max_requests INTEGER,
+  p_window_seconds INTEGER
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_now TIMESTAMPTZ := now();
+  v_reset TIMESTAMPTZ := now() + make_interval(secs => p_window_seconds);
+  v_count INTEGER;
+  v_cur_reset TIMESTAMPTZ;
+  v_retry INTEGER;
+BEGIN
+  INSERT INTO public.rate_limits (key, count, reset_at)
+  VALUES (p_key, 1, v_reset)
+  ON CONFLICT (key) DO UPDATE
+  SET
+    count = CASE WHEN public.rate_limits.reset_at <= v_now THEN 1 ELSE public.rate_limits.count + 1 END,
+    reset_at = CASE WHEN public.rate_limits.reset_at <= v_now THEN v_reset ELSE public.rate_limits.reset_at END
+  RETURNING count, reset_at INTO v_count, v_cur_reset;
+
+  v_retry := GREATEST(1, CEIL(EXTRACT(EPOCH FROM (v_cur_reset - v_now)))::INTEGER);
+
+  RETURN jsonb_build_object(
+    'count', v_count,
+    'limited', v_count > p_max_requests,
+    'retry_after_seconds', v_retry
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.check_rate_limit(TEXT, INTEGER, INTEGER) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.check_rate_limit(TEXT, INTEGER, INTEGER) TO service_role;
+
 -- ================================================================
--- ROW LEVEL SECURITY (RLS) POLICIES
--- Allow anonymous read & write for the Aston application
+-- STRICT ROW LEVEL SECURITY (RLS) POLICIES
+-- Drop all legacy "Allow all for anon" policies and deny anonymous writes.
 -- ================================================================
+ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.resorts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.leads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.invoices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.site_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.integration_config ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.packages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.blogs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.reviews ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.package_bookings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.protected_videos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rate_limits ENABLE ROW LEVEL SECURITY;
 
--- Create open access policies for the Aston backend
+-- Remove unsafe legacy open policies
+DROP POLICY IF EXISTS "Allow all for anon resorts" ON public.resorts;
+DROP POLICY IF EXISTS "Allow all for anon leads" ON public.leads;
+DROP POLICY IF EXISTS "Allow all for anon invoices" ON public.invoices;
+DROP POLICY IF EXISTS "Allow all for anon site_settings" ON public.site_settings;
+DROP POLICY IF EXISTS "Allow all for anon integration_config" ON public.integration_config;
+DROP POLICY IF EXISTS "Allow all for anon audit_logs" ON public.audit_logs;
+
+-- Public read-only catalog policies (resorts, packages, blogs, reviews, site_settings)
+-- All writes & sensitive tables are accessible ONLY via server-side service_role.
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow all for anon resorts') THEN
-    CREATE POLICY "Allow all for anon resorts" ON public.resorts FOR ALL TO anon USING (true) WITH CHECK (true);
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'resorts' AND policyname = 'Public read resorts') THEN
+    CREATE POLICY "Public read resorts" ON public.resorts FOR SELECT TO anon, authenticated USING (true);
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow all for anon leads') THEN
-    CREATE POLICY "Allow all for anon leads" ON public.leads FOR ALL TO anon USING (true) WITH CHECK (true);
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'packages' AND policyname = 'Public read packages') THEN
+    CREATE POLICY "Public read packages" ON public.packages FOR SELECT TO anon, authenticated USING (true);
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow all for anon invoices') THEN
-    CREATE POLICY "Allow all for anon invoices" ON public.invoices FOR ALL TO anon USING (true) WITH CHECK (true);
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'blogs' AND policyname = 'Public read blogs') THEN
+    CREATE POLICY "Public read blogs" ON public.blogs FOR SELECT TO anon, authenticated USING (true);
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow all for anon site_settings') THEN
-    CREATE POLICY "Allow all for anon site_settings" ON public.site_settings FOR ALL TO anon USING (true) WITH CHECK (true);
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'reviews' AND policyname = 'Public read reviews') THEN
+    CREATE POLICY "Public read reviews" ON public.reviews FOR SELECT TO anon, authenticated USING (true);
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow all for anon integration_config') THEN
-    CREATE POLICY "Allow all for anon integration_config" ON public.integration_config FOR ALL TO anon USING (true) WITH CHECK (true);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'Allow all for anon audit_logs') THEN
-    CREATE POLICY "Allow all for anon audit_logs" ON public.audit_logs FOR ALL TO anon USING (true) WITH CHECK (true);
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'site_settings' AND policyname = 'Public read site_settings') THEN
+    CREATE POLICY "Public read site_settings" ON public.site_settings FOR SELECT TO anon, authenticated USING (true);
   END IF;
 END $$;
+
+-- ================================================================
+-- SUPABASE STORAGE BUCKETS & POLICIES
+-- resort-media: public read, service_role write only
+-- protected-videos: completely private, service_role access only
+-- ================================================================
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('resort-media', 'resort-media', true)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('protected-videos', 'protected-videos', false)
+ON CONFLICT (id) DO NOTHING;
+
+DROP POLICY IF EXISTS "Public read resort-media" ON storage.objects;
+CREATE POLICY "Public read resort-media"
+  ON storage.objects FOR SELECT
+  TO anon, authenticated
+  USING (bucket_id = 'resort-media');

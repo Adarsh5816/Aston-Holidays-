@@ -159,8 +159,13 @@ export default function TypographyProvider() {
   useEffect(() => {
     if (typeof document === "undefined") return;
 
-    const headingFont = activeSetting.headingFont || "Playfair Display";
-    const bodyFont = activeSetting.bodyFont || "Plus Jakarta Sans";
+    const sanitizeFontName = (val: string | undefined, fallback: string) => {
+      const cleaned = (val || "").trim();
+      return /^[a-zA-Z0-9\s-]{1,60}$/.test(cleaned) ? cleaned : fallback;
+    };
+
+    const headingFont = sanitizeFontName(activeSetting.headingFont, "Playfair Display");
+    const bodyFont = sanitizeFontName(activeSetting.bodyFont, "Plus Jakarta Sans");
 
     let letterSpacing = "inherit";
     if (activeSetting.headingLetterSpacing === "wide") letterSpacing = "0.08em";
@@ -177,7 +182,7 @@ export default function TypographyProvider() {
       document.head.appendChild(styleElem);
     }
 
-    styleElem.innerHTML = `
+    styleElem.textContent = `
       :root {
         --font-playfair: '${headingFont}', 'Playfair Display', Georgia, serif;
         --font-inter: '${bodyFont}', 'Plus Jakarta Sans', -apple-system, sans-serif;

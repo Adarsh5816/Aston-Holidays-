@@ -190,7 +190,7 @@ export default function IntegrationHelpPage() {
               <div>
                 <h4 className="font-bold text-stone-900">Copy the Inbound API Key</h4>
                 <p className="text-stone-500 mt-0.5">
-                  Click the copy button next to <strong>&quot;Aston Inbound API Key&quot;</strong> (e.g., `aston_sec_live_...`).
+                  Click the copy button next to <strong>&quot;Aston Inbound API Key&quot;</strong> (configured via your environment variables).
                 </p>
               </div>
             </div>

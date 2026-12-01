@@ -1,10 +1,15 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { Store } from "@/lib/store";
+import { requireAuth } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-  const videos = Store.getProtectedVideos().map((v) => ({
+export async function GET(req: NextRequest) {
+  const auth = await requireAuth(req, ["admin", "staff"]);
+  if (!auth.ok) return auth.response;
+
+  const list = await Store.getProtectedVideosLive();
+  const videos = list.map((v) => ({
     id: v.id,
     shareId: v.shareId,
     title: v.title,
@@ -16,7 +21,7 @@ export async function GET() {
     isActive: v.isActive,
     views: v.views || 0,
     blockedAttempts: v.blockedAttempts || 0,
-    hasPasscode: Boolean(v.passcode && v.passcode.trim().length > 0),
+    hasPasscode: Boolean(v.passcodeHash && v.passcodeHash.trim().length > 0),
     expiresAt: v.expiresAt,
     createdAt: v.createdAt,
     updatedAt: v.updatedAt

@@ -1,18 +1,23 @@
 import { createClient } from "@supabase/supabase-js";
 
-const SUPABASE_URL = "https://lqimlancvbluqrxlxoem.supabase.co";
-const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxxaW1sYW5jdmJsdXFyeGx4b2VtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIyMzYwNDEsImV4cCI6MjEwNzgxMjA0MX0.tw2M1g8_HQ3x9zy9BIuURBoKutt9TRW7Lqps7g1gVUs";
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+if (!SUPABASE_URL || !SUPABASE_KEY) {
+  console.error("Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY / NEXT_PUBLIC_SUPABASE_ANON_KEY in env.");
+  process.exit(1);
+}
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 async function main() {
   console.log("Checking Supabase connection...");
-  const { data, error } = await supabase.from("resorts").select("*").limit(1);
+  const { data, error } = await supabase.from("resorts").select("id, code, name").limit(1);
   if (error) {
-    console.log("Error querying resorts table:", error.message, error.code, error.details);
-  } else {
-    console.log("Success! Data:", data);
+    console.error("Error querying resorts table:", error.message, error.code);
+    process.exit(1);
   }
+  console.log("Connected successfully! Sample resort:", data?.[0] || "none");
 }
 
 main();

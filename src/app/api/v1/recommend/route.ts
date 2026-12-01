@@ -3,7 +3,7 @@ import { Store } from "@/lib/store";
 import { RecommendationRequest, RecommendationResponse } from "@/lib/types";
 import {
   verifyInboundSecurity,
-  checkRateLimit,
+  checkRateLimitDistributed,
   getClientIp,
   sanitizeString,
   sanitizePhone,
@@ -15,8 +15,8 @@ export async function POST(req: NextRequest) {
   const clientIp = getClientIp(req);
   const config = Store.getIntegrationConfig();
 
-  // 1. Rate Limiting Protection (Anti-DDoS / Brute Force)
-  const rateCheck = checkRateLimit(clientIp, config.rateLimitPerMinute);
+  // 1. Distributed Rate Limiting Protection (Vercel-compatible)
+  const rateCheck = await checkRateLimitDistributed(`recommend:${clientIp}`, config.rateLimitPerMinute || 120, 60);
   if (rateCheck.limited) {
     Store.addAuditLog({
       type: "inbound_recommend",
@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 2. Cyber Threat & Authentication Shield (Anti-Timing Attacks, Bearer & x-api-key)
-    const auth = verifyInboundSecurity(req, body);
+    const auth = verifyInboundSecurity(req, config, body);
     if (!auth.authorized) {
       Store.addAuditLog({
         type: "inbound_recommend",
@@ -281,13 +281,16 @@ export async function GET(req: NextRequest) {
   const config = Store.getIntegrationConfig();
 
   // Rate Limiter
-  const rateCheck = checkRateLimit(clientIp, config.rateLimitPerMinute);
+  const rateCheck = await checkRateLimitDistributed(`recommend:${clientIp}`, config.rateLimitPerMinute || 120, 60);
   if (rateCheck.limited) {
-    return NextResponse.json({ success: false, error: "Rate limit exceeded" }, { status: 429 });
+    return NextResponse.json(
+      { success: false, error: "Rate limit exceeded" },
+      { status: 429, headers: { "Retry-After": String(rateCheck.retryAfterSeconds) } }
+    );
   }
 
   // Security check for GET as well
-  const auth = verifyInboundSecurity(req);
+  const auth = verifyInboundSecurity(req, config);
   if (!auth.authorized) {
     return NextResponse.json({ success: false, error: auth.reason }, { status: 401 });
   }

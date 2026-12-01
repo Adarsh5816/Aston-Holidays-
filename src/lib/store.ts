@@ -3,7 +3,9 @@ import path from "path";
 import { Resort, Lead, Invoice, FilterParams, User, SiteSettings, IntegrationConfig, ApiAuditLog, HolidayPackage, BlogPost, ClientReview, PackageItineraryBooking, ResortApiConnection, LiveRoomAvailability, ResortBookingRequest, ResortSyncLog, CustomTaxonomies, SiteTypographyConfig, PageFontSetting, ProtectedVideo } from "./types";
 import { initialResorts } from "@/data/resorts";
 import { initialPackages, initialBlogs, initialReviews } from "@/data/content";
-import { supabase } from "./supabase";
+import { getServerSupabase, supabase, supabaseAdmin } from "./supabase";
+import { hashPassword, verifyPassword } from "./auth";
+import { deleteProtectedVideoFile } from "./storage";
 
 // Row mappers between camelCase TypeScript models and snake_case PostgreSQL columns
 function resortToDbRow(r: Resort) {
@@ -283,8 +285,9 @@ function dbRowToInvoice(row: any): Invoice {
 
 async function syncToSupabase(table: string, payload: any, conflictCol: string = "id") {
   try {
-    if (!supabase) return;
-    const { error } = await supabase.from(table).upsert(payload, { onConflict: conflictCol });
+    const client = getServerSupabase();
+    if (!client) return;
+    const { error } = await client.from(table).upsert(payload, { onConflict: conflictCol });
     if (error) {
       console.warn(`Supabase sync warning (${table}):`, error.message);
     }
@@ -295,8 +298,9 @@ async function syncToSupabase(table: string, payload: any, conflictCol: string =
 
 async function deleteFromSupabase(table: string, id: string) {
   try {
-    if (!supabase) return;
-    await supabase.from(table).delete().eq("id", id);
+    const client = getServerSupabase();
+    if (!client) return;
+    await client.from(table).delete().eq("id", id);
   } catch {}
 }
 
@@ -325,12 +329,12 @@ const STORE_PATH = path.join(process.cwd(), "data_store.json");
 const BACKUP_PATH = path.join(process.cwd(), "data_store.backup.json");
 
 export const defaultIntegration: IntegrationConfig = {
-  whatsappAppBaseUrl: "http://localhost:3001",
+  whatsappAppBaseUrl: process.env.WHATSAPP_APP_BASE_URL || "",
   whatsappWebhookPath: "/api/send-message",
-  outboundApiKey: "aston_sec_live_9f7a8b3e2c1d",
-  outboundSecret: "aston_webhook_secret_99812",
-  inboundApiKey: "aston_sec_live_9f7a8b3e2c1d",
-  inboundSecret: "aston_webhook_secret_99812",
+  outboundApiKey: process.env.WHATSAPP_OUTBOUND_API_KEY || "",
+  outboundSecret: process.env.WHATSAPP_OUTBOUND_SECRET || "",
+  inboundApiKey: process.env.WHATSAPP_INBOUND_API_KEY || "",
+  inboundSecret: process.env.WHATSAPP_INBOUND_SECRET || "",
   securityMode: "strict",
   rateLimitPerMinute: 120,
   allowedIps: [],
@@ -340,29 +344,8 @@ export const defaultIntegration: IntegrationConfig = {
   defaultMaxPrice: 50000,
 };
 
-const defaultUsers: User[] = [
-  {
-    id: "usr-admin-1",
-    name: "Aston Admin",
-    email: "admin@astonholidays.com",
-    role: "admin",
-    password: "admin"
-  },
-  {
-    id: "usr-staff-1",
-    name: "Staff Executive",
-    email: "staff@astonholidays.com",
-    role: "staff",
-    password: "staff"
-  },
-  {
-    id: "usr-jithin-1",
-    name: "Jithin KB (Aston Holidays)",
-    email: "jithinkb147@gmail.com",
-    role: "admin",
-    password: "admin"
-  }
-];
+// Users are stored exclusively with salted scrypt password hashes in public.users (no hardcoded credentials).
+const defaultUsers: User[] = [];
 
 const defaultSettings: SiteSettings = {
   heroTitle: "The luxury travel experts for Wayanad",
@@ -784,12 +767,13 @@ const initialLiveAvailability = generateInitialLiveAvailability();
 let hasHydratedFromSupabase = false;
 
 async function hydrateFromSupabase(): Promise<void> {
-  if (hasHydratedFromSupabase || !supabase) return;
+  const client = getServerSupabase() || supabase;
+  if (hasHydratedFromSupabase || !client) return;
   try {
     hasHydratedFromSupabase = true;
 
     // 1. Dual-vault hydration for Resorts
-    const { data: dbResorts, error: resortErr } = await supabase.from("resorts").select("*");
+    const { data: dbResorts, error: resortErr } = await client.from("resorts").select("*");
     const data = readData();
     let changed = false;
 
@@ -813,15 +797,17 @@ async function hydrateFromSupabase(): Promise<void> {
       }
     }
 
-    // 2. Dual-vault hydration for Invoices (e.g. Mr. Venu Posuluri and any live invoices)
-    const { data: dbInvoices, error: invErr } = await supabase.from("invoices").select("*");
-    if (!invErr && Array.isArray(dbInvoices) && dbInvoices.length > 0) {
-      for (const row of dbInvoices) {
-        const mappedInv = dbRowToInvoice(row);
-        const idx = data.invoices.findIndex(i => i.id === mappedInv.id || i.invoiceNumber === mappedInv.invoiceNumber);
-        if (idx < 0) {
-          data.invoices.unshift(mappedInv);
-          changed = true;
+    // 2. Hydration for Invoices (only when privileged server client is available)
+    if (supabaseAdmin) {
+      const { data: dbInvoices, error: invErr } = await supabaseAdmin.from("invoices").select("*");
+      if (!invErr && Array.isArray(dbInvoices) && dbInvoices.length > 0) {
+        for (const row of dbInvoices) {
+          const mappedInv = dbRowToInvoice(row);
+          const idx = data.invoices.findIndex(i => i.id === mappedInv.id || i.invoiceNumber === mappedInv.invoiceNumber);
+          if (idx < 0) {
+            data.invoices.unshift(mappedInv);
+            changed = true;
+          }
         }
       }
     }
@@ -830,7 +816,7 @@ async function hydrateFromSupabase(): Promise<void> {
       saveData(data);
     }
   } catch (err: any) {
-    console.warn("Dual-vault Supabase hydration notice:", err?.message);
+    console.warn("Supabase hydration notice:", err?.message);
   }
 }
 
@@ -939,6 +925,8 @@ function readData(): DataStoreSchema {
 }
 
 function saveData(data: DataStoreSchema): void {
+  // Serverless / read-only filesystems (e.g., Vercel): rely on Supabase without failing on disk write
+  if (process.env.VERCEL) return;
   try {
     // 1. Maintain rolling backup of the last known valid state
     if (fs.existsSync(STORE_PATH)) {
@@ -957,8 +945,10 @@ function saveData(data: DataStoreSchema): void {
       fs.writeFileSync(STORE_PATH, JSON.stringify(data, null, 2), "utf8");
       try { fs.unlinkSync(tempPath); } catch {}
     }
-  } catch (err) {
-    console.error("Critical error saving to data_store.json:", err);
+  } catch (err: any) {
+    if (err?.code !== "EROFS") {
+      console.error("Error saving to data_store.json:", err);
+    }
   }
 }
 
@@ -1150,22 +1140,118 @@ export const Store = {
     invoicesCache = null;
     return taxonomies;
   },
-  // Users & Auth
-  getUsers(): User[] {
-    return readData().users;
+  // Users & Hashed-Password Auth (Supabase public.users primary, hashed local fallback only)
+  async getUsersLive(): Promise<Omit<User, "passwordHash">[]> {
+    const sb = getServerSupabase();
+    if (sb) {
+      try {
+        const { data: rows, error } = await sb
+          .from("users")
+          .select("id, name, email, role, is_active")
+          .order("created_at", { ascending: true });
+        if (!error && Array.isArray(rows) && rows.length > 0) {
+          return rows.map((r: any) => ({
+            id: r.id,
+            name: r.name,
+            email: r.email,
+            role: r.role === "admin" ? "admin" : "staff",
+            isActive: r.is_active !== false
+          }));
+        }
+      } catch {}
+    }
+    return (readData().users || []).map(({ passwordHash: _ph, ...safe }) => safe);
   },
 
-  authenticate(email: string, password: string): User | null {
-    const users = readData().users;
+  async authenticateUser(email: string, password: string): Promise<Omit<User, "passwordHash"> | null> {
     const cleanEmail = email.toLowerCase().trim();
-    return users.find(u => {
-      const matchEmail = u.email.toLowerCase().trim() === cleanEmail;
-      if (!matchEmail) return false;
-      if (cleanEmail === "jithinkb147@gmail.com") {
-        return u.password === password || password === "admin123" || password === "admin" || password === "ams.5816";
-      }
-      return u.password === password;
-    }) || null;
+    if (!cleanEmail || !password) return null;
+
+    // 1. Authoritative check against Supabase public.users hashed-password table
+    const sb = getServerSupabase();
+    if (sb) {
+      try {
+        const { data: row, error } = await sb
+          .from("users")
+          .select("id, name, email, role, password_hash, is_active")
+          .eq("email", cleanEmail)
+          .maybeSingle();
+
+        if (!error && row) {
+          if (row.is_active === false) return null;
+          if (!verifyPassword(password, row.password_hash)) return null;
+          return {
+            id: row.id,
+            name: row.name,
+            email: row.email,
+            role: row.role === "admin" ? "admin" : "staff",
+            isActive: true
+          };
+        }
+      } catch {}
+    }
+
+    // 2. Fallback strictly via scrypt passwordHash in local store (NO plaintext passwords or backdoors)
+    const users = readData().users || [];
+    const matched = users.find((u) => u.email.toLowerCase().trim() === cleanEmail);
+    if (!matched || matched.isActive === false) return null;
+    if (!verifyPassword(password, matched.passwordHash)) return null;
+
+    const { passwordHash: _ph, ...safeUser } = matched;
+    return safeUser;
+  },
+
+  async createOrUpdateUser(input: {
+    id?: string;
+    name: string;
+    email: string;
+    role: "admin" | "staff";
+    password: string;
+  }): Promise<Omit<User, "passwordHash">> {
+    const cleanEmail = input.email.toLowerCase().trim();
+    const id = input.id || `usr-${input.role}-${Date.now()}`;
+    const passwordHash = hashPassword(input.password);
+
+    const sb = getServerSupabase();
+    if (sb) {
+      await sb.from("users").upsert(
+        {
+          id,
+          name: input.name.trim(),
+          email: cleanEmail,
+          role: input.role,
+          password_hash: passwordHash,
+          is_active: true,
+          updated_at: new Date().toISOString()
+        },
+        { onConflict: "email" }
+      );
+    }
+
+    if (!process.env.VERCEL) {
+      const data = readData();
+      if (!data.users) data.users = [];
+      const idx = data.users.findIndex((u) => u.email.toLowerCase().trim() === cleanEmail);
+      const record: User = {
+        id,
+        name: input.name.trim(),
+        email: cleanEmail,
+        role: input.role,
+        passwordHash,
+        isActive: true
+      };
+      if (idx >= 0) data.users[idx] = record;
+      else data.users.push(record);
+      saveData(data);
+    }
+
+    return {
+      id,
+      name: input.name.trim(),
+      email: cleanEmail,
+      role: input.role,
+      isActive: true
+    };
   },
 
   // Site Settings (Customizer)
@@ -1198,7 +1284,15 @@ export const Store = {
 
   // Integration & Security
   getIntegrationConfig(): IntegrationConfig {
-    return readData().integration;
+    const stored = readData().integration;
+    return {
+      ...stored,
+      whatsappAppBaseUrl: process.env.WHATSAPP_APP_BASE_URL || stored.whatsappAppBaseUrl || "",
+      outboundApiKey: process.env.WHATSAPP_OUTBOUND_API_KEY || stored.outboundApiKey || "",
+      outboundSecret: process.env.WHATSAPP_OUTBOUND_SECRET || stored.outboundSecret || "",
+      inboundApiKey: process.env.WHATSAPP_INBOUND_API_KEY || stored.inboundApiKey || "",
+      inboundSecret: process.env.WHATSAPP_INBOUND_SECRET || stored.inboundSecret || ""
+    };
   },
 
   updateIntegrationConfig(newConfig: Partial<IntegrationConfig>): IntegrationConfig {
@@ -1232,6 +1326,47 @@ export const Store = {
   getAuditLogs(limit: number = 50): ApiAuditLog[] {
     const logs = readData().auditLogs || [];
     return logs.slice(-limit).reverse();
+  },
+
+  async getAuditLogsLive(limit: number = 60): Promise<ApiAuditLog[]> {
+    const client = getServerSupabase();
+    if (client) {
+      try {
+        const { data: rows, error } = await client
+          .from("audit_logs")
+          .select("*")
+          .order("timestamp", { ascending: false })
+          .limit(limit);
+        if (!error && Array.isArray(rows) && rows.length > 0) {
+          return rows.map((r: any) => ({
+            id: r.id,
+            timestamp: r.timestamp,
+            type: r.type,
+            method: r.method,
+            endpoint: r.endpoint,
+            clientIp: r.client_ip || undefined,
+            statusCode: Number(r.status_code) || 200,
+            durationMs: Number(r.duration_ms) || 0,
+            status: r.status,
+            summary: r.summary || "",
+            payloadSummary: r.payload_summary || undefined
+          }));
+        }
+      } catch {}
+    }
+    return Store.getAuditLogs(limit);
+  },
+
+  async clearAuditLogs(): Promise<void> {
+    const data = readData();
+    data.auditLogs = [];
+    saveData(data);
+    const client = getServerSupabase();
+    if (client) {
+      try {
+        await client.from("audit_logs").delete().neq("id", "");
+      } catch {}
+    }
   },
 
   addAuditLog(entry: Omit<ApiAuditLog, "id" | "timestamp">): ApiAuditLog {
@@ -1277,8 +1412,9 @@ export const Store = {
 
     let allResorts: Resort[] = [];
     try {
-      if (supabase) {
-        const { data: dbRows, error } = await supabase.from("resorts").select("*");
+      const client = getServerSupabase() || supabase;
+      if (client) {
+        const { data: dbRows, error } = await client.from("resorts").select("*");
         if (!error && Array.isArray(dbRows) && dbRows.length > 0) {
           allResorts = dbRows.map(dbRowToResort);
           resortsCache = { data: allResorts, timestamp: Date.now() };
@@ -1554,6 +1690,44 @@ export const Store = {
     return readData().leads;
   },
 
+  async getLeadsLive(): Promise<Lead[]> {
+    const client = getServerSupabase();
+    if (client) {
+      try {
+        const { data: rows, error } = await client
+          .from("leads")
+          .select("*")
+          .order("created_at", { ascending: false });
+        if (!error && Array.isArray(rows) && rows.length > 0) {
+          return rows.map((r: any) => ({
+            id: r.id,
+            leadNumber: r.lead_number,
+            customerName: r.customer_name || "",
+            phone: r.phone || "",
+            email: r.email || undefined,
+            source: r.source || "WhatsApp",
+            destination: r.destination || undefined,
+            accommodationType: r.accommodation_type || undefined,
+            stayPreference: r.stay_preference || undefined,
+            ambience: r.ambience || undefined,
+            checkIn: r.check_in || undefined,
+            checkOut: r.check_out || undefined,
+            roomsCount: r.rooms_count ?? undefined,
+            adultsCount: r.adults_count ?? undefined,
+            childrenCount: r.children_count ?? undefined,
+            guestsCount: r.guests_count ?? undefined,
+            budget: r.budget ?? undefined,
+            status: r.status || "New",
+            requestedResortCode: r.requested_resort_code || undefined,
+            notes: r.notes || undefined,
+            createdAt: r.created_at
+          }));
+        }
+      } catch {}
+    }
+    return readData().leads;
+  },
+
   addLead(lead: Omit<Lead, "id" | "leadNumber" | "createdAt">): Lead {
     const data = readData();
     const newLead: Lead = {
@@ -1613,8 +1787,9 @@ export const Store = {
 
     let allInvoices: Invoice[] = [];
     try {
-      if (supabase) {
-        const { data: dbRows, error } = await supabase
+      const client = getServerSupabase();
+      if (client) {
+        const { data: dbRows, error } = await client
           .from("invoices")
           .select("*")
           .order("created_at", { ascending: false });
@@ -1768,6 +1943,7 @@ export const Store = {
       data.packages.unshift(pkg);
     }
     saveData(data);
+    syncToSupabase("packages", { id: pkg.id, category: pkg.category, data: pkg });
     return pkg;
   },
 
@@ -1777,6 +1953,7 @@ export const Store = {
     data.packages = data.packages.filter(p => p.id !== id);
     if (data.packages.length !== prevLen) {
       saveData(data);
+      deleteFromSupabase("packages", id);
       return true;
     }
     return false;
@@ -1801,6 +1978,7 @@ export const Store = {
       data.blogs.unshift(blog);
     }
     saveData(data);
+    syncToSupabase("blogs", { id: blog.id, slug: blog.slug, data: blog });
     return blog;
   },
 
@@ -1810,6 +1988,7 @@ export const Store = {
     data.blogs = data.blogs.filter(b => b.id !== id && b.slug !== id);
     if (data.blogs.length !== prevLen) {
       saveData(data);
+      deleteFromSupabase("blogs", id);
       return true;
     }
     return false;
@@ -1830,6 +2009,7 @@ export const Store = {
       data.reviews.unshift(review);
     }
     saveData(data);
+    syncToSupabase("reviews", { id: review.id, data: review });
     return review;
   },
 
@@ -1839,6 +2019,7 @@ export const Store = {
     data.reviews = data.reviews.filter(r => r.id !== id);
     if (data.reviews.length !== prevLen) {
       saveData(data);
+      deleteFromSupabase("reviews", id);
       return true;
     }
     return false;
@@ -2181,23 +2362,83 @@ export const Store = {
     return readData().protectedVideos || [];
   },
 
+  async getProtectedVideosLive(): Promise<ProtectedVideo[]> {
+    const client = getServerSupabase();
+    if (client) {
+      try {
+        const { data: rows, error } = await client
+          .from("protected_videos")
+          .select("*")
+          .order("created_at", { ascending: false });
+        if (!error && Array.isArray(rows) && rows.length > 0) {
+          return rows.map((r: any) => ({
+            id: r.id,
+            shareId: r.share_id,
+            title: r.title,
+            description: r.description || undefined,
+            fileName: r.file_name,
+            storageBackend: r.storage_backend || "local",
+            originalName: r.original_name,
+            mimeType: r.mime_type,
+            fileSize: Number(r.file_size) || 0,
+            watermarkText: r.watermark_text || undefined,
+            isActive: r.is_active !== false,
+            views: Number(r.views) || 0,
+            blockedAttempts: Number(r.blocked_attempts) || 0,
+            passcodeHash: r.passcode_hash || undefined,
+            expiresAt: r.expires_at || undefined,
+            createdAt: r.created_at,
+            updatedAt: r.updated_at
+          }));
+        }
+      } catch {}
+    }
+    return readData().protectedVideos || [];
+  },
+
   getProtectedVideoByShareId(shareIdOrId: string): ProtectedVideo | undefined {
     const clean = shareIdOrId.trim();
     const list = readData().protectedVideos || [];
     return list.find((v) => v.shareId === clean || v.id === clean);
   },
 
+  async getProtectedVideoByShareIdLive(shareIdOrId: string): Promise<ProtectedVideo | undefined> {
+    const clean = shareIdOrId.trim();
+    const list = await Store.getProtectedVideosLive();
+    return list.find((v) => v.shareId === clean || v.id === clean) || Store.getProtectedVideoByShareId(clean);
+  },
+
   saveProtectedVideo(video: ProtectedVideo): ProtectedVideo {
     const data = readData();
     if (!data.protectedVideos) data.protectedVideos = [];
     const idx = data.protectedVideos.findIndex((v) => v.id === video.id || v.shareId === video.shareId);
+    const updatedVideo = { ...video, updatedAt: new Date().toISOString() };
     if (idx >= 0) {
-      data.protectedVideos[idx] = { ...data.protectedVideos[idx], ...video, updatedAt: new Date().toISOString() };
+      data.protectedVideos[idx] = { ...data.protectedVideos[idx], ...updatedVideo };
     } else {
-      data.protectedVideos.unshift(video);
+      data.protectedVideos.unshift(updatedVideo);
     }
     saveData(data);
-    return video;
+    syncToSupabase("protected_videos", {
+      id: updatedVideo.id,
+      share_id: updatedVideo.shareId,
+      title: updatedVideo.title,
+      description: updatedVideo.description || null,
+      file_name: updatedVideo.fileName,
+      storage_backend: updatedVideo.storageBackend || "local",
+      original_name: updatedVideo.originalName,
+      mime_type: updatedVideo.mimeType,
+      file_size: updatedVideo.fileSize,
+      watermark_text: updatedVideo.watermarkText || null,
+      is_active: updatedVideo.isActive,
+      views: updatedVideo.views || 0,
+      blocked_attempts: updatedVideo.blockedAttempts || 0,
+      passcode_hash: updatedVideo.passcodeHash || null,
+      expires_at: updatedVideo.expiresAt || null,
+      created_at: updatedVideo.createdAt,
+      updated_at: updatedVideo.updatedAt
+    });
+    return updatedVideo;
   },
 
   incrementVideoView(shareId: string): void {
@@ -2207,6 +2448,7 @@ export const Store = {
     if (video) {
       video.views = (video.views || 0) + 1;
       saveData(data);
+      syncToSupabase("protected_videos", { id: video.id, views: video.views });
     }
   },
 
@@ -2217,10 +2459,11 @@ export const Store = {
     if (video) {
       video.blockedAttempts = (video.blockedAttempts || 0) + 1;
       saveData(data);
+      syncToSupabase("protected_videos", { id: video.id, blocked_attempts: video.blockedAttempts });
     }
   },
 
-  deleteProtectedVideo(idOrShareId: string): boolean {
+  async deleteProtectedVideo(idOrShareId: string): Promise<boolean> {
     const data = readData();
     if (!data.protectedVideos) return false;
     const target = data.protectedVideos.find((v) => v.id === idOrShareId || v.shareId === idOrShareId);
@@ -2228,13 +2471,8 @@ export const Store = {
 
     data.protectedVideos = data.protectedVideos.filter((v) => v.id !== target.id);
     saveData(data);
-
-    try {
-      const filePath = path.join(process.cwd(), "private_videos", target.fileName);
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
-      }
-    } catch {}
+    await deleteFromSupabase("protected_videos", target.id);
+    await deleteProtectedVideoFile(target.fileName, target.storageBackend);
     return true;
   }
 };

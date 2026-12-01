@@ -1,13 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, Suspense } from "react";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
-import { Lock, Mail, ArrowRight, ShieldCheck, UserCheck } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Lock, Mail, ArrowRight, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 
-export default function LoginPage() {
+function LoginFormContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -22,6 +23,7 @@ export default function LoginPage() {
       const res = await fetch("/api/v1/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
         body: JSON.stringify({ email, password })
       });
 
@@ -30,22 +32,19 @@ export default function LoginPage() {
         throw new Error(data.error || "Login failed");
       }
 
-      router.push("/admin");
+      const rawNext = searchParams.get("next") || "/admin";
+      // Prevent open redirects: allow only single-slash internal admin paths
+      const safeNext =
+        rawNext.startsWith("/") && !rawNext.startsWith("//") && !rawNext.includes("\\")
+          ? rawNext
+          : "/admin";
+
+      router.push(safeNext);
       router.refresh();
     } catch (err: any) {
       setError(err.message || "Invalid credentials");
     } finally {
       setLoading(false);
-    }
-  };
-
-  const setDemoCredentials = (role: "admin" | "staff") => {
-    if (role === "admin") {
-      setEmail("admin@astonholidays.com");
-      setPassword("admin");
-    } else {
-      setEmail("staff@astonholidays.com");
-      setPassword("staff");
     }
   };
 
@@ -62,16 +61,15 @@ export default function LoginPage() {
           />
         </Link>
         <h2 className="text-2xl font-black text-stone-900 tracking-tight">
-          Operations & Inventory Portal
+          Operations &amp; Inventory Portal
         </h2>
         <p className="text-xs text-stone-500 mt-1">
-          Authorized Admin & Staff Access
+          Authorized Admin &amp; Staff Access
         </p>
       </div>
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4">
         <div className="bg-white py-8 px-6 sm:px-10 shadow-xl rounded-3xl border border-stone-200">
-          
           {error && (
             <div className="mb-5 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
               {error}
@@ -86,6 +84,7 @@ export default function LoginPage() {
                 <input
                   type="email"
                   required
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@astonholidays.com"
@@ -101,6 +100,7 @@ export default function LoginPage() {
                 <input
                   type="password"
                   required
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
@@ -114,7 +114,9 @@ export default function LoginPage() {
               disabled={loading}
               className="w-full inline-flex items-center justify-center gap-2 bg-[#2E4F28] hover:bg-[#233D1F] text-white font-bold py-3 rounded-xl transition shadow mt-2"
             >
-              {loading ? "Authenticating..." : (
+              {loading ? (
+                "Authenticating..."
+              ) : (
                 <>
                   <span>Sign In to Dashboard</span>
                   <ArrowRight className="w-4 h-4" />
@@ -123,29 +125,10 @@ export default function LoginPage() {
             </button>
           </form>
 
-          {/* Quick Demo Switcher */}
-          <div className="mt-8 pt-6 border-t border-stone-100">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-stone-400 block text-center mb-3">
-              One-Click Quick Login
-            </span>
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setDemoCredentials("admin")}
-                className="flex items-center justify-center gap-1.5 p-2 rounded-xl border border-stone-200 hover:border-emerald-600/40 text-stone-700 text-[11px] font-bold bg-stone-50 hover:bg-emerald-50 transition"
-              >
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" /> Admin Account
-              </button>
-              <button
-                type="button"
-                onClick={() => setDemoCredentials("staff")}
-                className="flex items-center justify-center gap-1.5 p-2 rounded-xl border border-stone-200 hover:border-emerald-600/40 text-stone-700 text-[11px] font-bold bg-stone-50 hover:bg-emerald-50 transition"
-              >
-                <UserCheck className="w-3.5 h-3.5 text-emerald-700" /> Staff Account
-              </button>
-            </div>
+          <div className="mt-6 pt-5 border-t border-stone-100 flex items-center justify-center gap-2 text-[11px] text-stone-500">
+            <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>Protected by HMAC-signed HttpOnly sessions &amp; rate limiting</span>
           </div>
-
         </div>
 
         <div className="text-center mt-6">
@@ -155,5 +138,13 @@ export default function LoginPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[#F8F6F0]" />}>
+      <LoginFormContent />
+    </Suspense>
   );
 }

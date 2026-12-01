@@ -1,11 +1,16 @@
 import crypto from "crypto";
 import path from "path";
 import { NextRequest } from "next/server";
-import { timingSafeCompare } from "./security";
+import { resolveSafePath, timingSafeCompare } from "./security";
 
 export const PRIVATE_VIDEOS_DIR = path.join(process.cwd(), "private_videos");
 export const VIDEO_STREAM_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB encrypted chunks
 export const VIDEO_SESSION_TTL_MS = 10 * 60 * 1000; // 10-minute ephemeral ticket window
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __astonEphemeralVaultSecret: string | undefined;
+}
 
 const DOWNLOADER_UA_PATTERNS = [
   "yt-dlp",
@@ -40,11 +45,21 @@ const DOWNLOADER_UA_PATTERNS = [
 ];
 
 function getVaultSecret(): string {
-  return (
-    process.env.VIDEO_VAULT_SECRET ||
-    process.env.NEXTAUTH_SECRET ||
-    "aston-holidays-protected-video-vault-2026-hmac-key"
-  );
+  const envSecret = process.env.VIDEO_VAULT_SECRET || process.env.AUTH_SESSION_SECRET;
+  if (envSecret && envSecret.trim().length >= 16) {
+    return envSecret.trim();
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("VIDEO_VAULT_SECRET (or AUTH_SESSION_SECRET) must be configured in production.");
+  }
+  if (!globalThis.__astonEphemeralVaultSecret) {
+    globalThis.__astonEphemeralVaultSecret = crypto.randomBytes(32).toString("hex");
+  }
+  return globalThis.__astonEphemeralVaultSecret;
+}
+
+export function resolvePrivateVideoPath(fileName: string): { safe: true; fullPath: string } | { safe: false; reason: string } {
+  return resolveSafePath(PRIVATE_VIDEOS_DIR, [fileName]);
 }
 
 export function hashUserAgent(ua: string | null): string {
@@ -67,7 +82,7 @@ export function isDownloaderToolRequest(req: NextRequest): { blocked: boolean; r
     }
   }
 
-  // Block external cross-site requests (e.g. external grabbers / SaveFrom iframe/fetch)
+  // Block external cross-site requests (e.g. external grabbers / SaveFrom iframe/fetch / direct tab open)
   const secFetchSite = req.headers.get("sec-fetch-site");
   if (secFetchSite && secFetchSite !== "same-origin") {
     return { blocked: true, reason: `Cross-site request rejected (${secFetchSite})` };
@@ -111,11 +126,11 @@ export interface SignedPlaybackSession {
 }
 
 interface TicketPayload {
-  sid: string; // shareId
-  exp: number; // expiry ms
-  ua: string; // user-agent hash
-  ch: string; // cookie token sha256 hash
-  kh: string; // ephemeral 32-byte key hex
+  sid: string;
+  exp: number;
+  ua: string;
+  ch: string;
+  kh: string;
   c: "aes-256-gcm" | "sha256-ctr";
 }
 
@@ -212,7 +227,6 @@ export function verifyPlaybackTicket(
     return { valid: false, reason: "Browser fingerprint mismatch" };
   }
 
-  // Verify HttpOnly session cookie binding
   const cookieName = getVideoCookieName(shareId);
   const rawCookie = req.cookies.get(cookieName)?.value;
   if (!rawCookie || !rawCookie.includes(".")) {
@@ -255,7 +269,6 @@ export function encryptVideoChunk(
     return Buffer.concat([iv, encrypted, tag]);
   }
 
-  // Deterministic SHA-256 CTR stream cipher (fallback for non-HTTPS LAN access)
   const out = Buffer.allocUnsafe(plainBuffer.length);
   const header = Buffer.allocUnsafe(keyBuf.length + 8);
   keyBuf.copy(header, 0);
