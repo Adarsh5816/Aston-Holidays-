@@ -84,6 +84,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
     }
 
+    if (!process.env.AUTH_SESSION_SECRET || process.env.AUTH_SESSION_SECRET.trim().length < 16) {
+      return NextResponse.json(
+        {
+          error:
+            "Server configuration incomplete: AUTH_SESSION_SECRET (min 16 chars) must be set in .env.local or Vercel environment variables."
+        },
+        { status: 500 }
+      );
+    }
+
     const signedToken = await signSessionToken({
       id: user.id,
       name: user.name,
