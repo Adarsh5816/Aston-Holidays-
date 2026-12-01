@@ -13,7 +13,13 @@ import {
   resolveSafePath,
   sanitizeString
 } from "@/lib/security";
-import { storeProtectedVideoFile } from "@/lib/storage";
+import {
+  assembleProtectedVideoFromSupabase,
+  storeProtectedVideoBuffer,
+  storeProtectedVideoChunkToSupabase,
+  storeProtectedVideoFile
+} from "@/lib/storage";
+import { isSupabaseAdminConfigured } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -99,61 +105,102 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const tmpDir = path.join(PRIVATE_VIDEOS_DIR, "_tmp");
-    if (!fs.existsSync(PRIVATE_VIDEOS_DIR)) {
-      fs.mkdirSync(PRIVATE_VIDEOS_DIR, { recursive: true });
-    }
-    if (!fs.existsSync(tmpDir)) {
-      fs.mkdirSync(tmpDir, { recursive: true });
-    }
-
-    const safeTmpCheck = resolveSafePath(tmpDir, [`${safeUploadId}.part`]);
-    if (!safeTmpCheck.safe) {
-      return NextResponse.json({ error: safeTmpCheck.reason }, { status: 400 });
-    }
-    const tmpPath = safeTmpCheck.fullPath;
-
-    if (chunkIndex === 0) {
-      if (fs.existsSync(tmpPath)) {
-        fs.unlinkSync(tmpPath);
-      }
-      fs.writeFileSync(tmpPath, buffer);
-    } else {
-      if (!fs.existsSync(tmpPath)) {
-        return NextResponse.json({ error: "Upload session expired or missing part 0" }, { status: 409 });
-      }
-      const existingSize = fs.statSync(tmpPath).size;
-      if (existingSize + buffer.length > MAX_VIDEO_BYTES) {
-        try { fs.unlinkSync(tmpPath); } catch {}
-        return NextResponse.json({ error: "Video exceeds 250 MB maximum vault limit" }, { status: 413 });
-      }
-      fs.appendFileSync(tmpPath, buffer);
-    }
-
-    if (chunkIndex < totalChunks - 1) {
-      return NextResponse.json({
-        success: true,
-        completed: false,
-        chunkIndex,
-        totalChunks
-      });
-    }
-
-    const shareId = `ast_${crypto.randomBytes(6).toString("base64url")}`;
-    const storedFileName = `${shareId}${origExt}`;
-    const safeFinalCheck = resolveSafePath(PRIVATE_VIDEOS_DIR, [storedFileName]);
-    if (!safeFinalCheck.safe) {
-      return NextResponse.json({ error: safeFinalCheck.reason }, { status: 400 });
-    }
-    const finalPath = safeFinalCheck.fullPath;
-    fs.renameSync(tmpPath, finalPath);
-
-    const stat = fs.statSync(finalPath);
     const mimeType =
       EXT_TO_MIME[origExt] ||
       (providedMime.startsWith("video/") ? providedMime : "video/mp4");
+    const shareId = `ast_${crypto.randomBytes(6).toString("base64url")}`;
+    const storedFileName = `${shareId}${origExt}`;
 
-    const storageBackend = await storeProtectedVideoFile(finalPath, storedFileName, mimeType);
+    let fileSize = 0;
+    let storageBackend: "supabase" | "local" = "local";
+
+    if (isSupabaseAdminConfigured()) {
+      if (totalChunks === 1) {
+        storageBackend = await storeProtectedVideoBuffer(buffer, storedFileName, mimeType);
+        fileSize = buffer.length;
+      } else {
+        await storeProtectedVideoChunkToSupabase(safeUploadId, chunkIndex, buffer);
+
+        if (chunkIndex < totalChunks - 1) {
+          return NextResponse.json({
+            success: true,
+            completed: false,
+            chunkIndex,
+            totalChunks
+          });
+        }
+
+        const assembled = await assembleProtectedVideoFromSupabase(
+          safeUploadId,
+          totalChunks,
+          storedFileName,
+          mimeType,
+          MAX_VIDEO_BYTES
+        );
+        fileSize = assembled.fileSize;
+        storageBackend = "supabase";
+      }
+    } else {
+      if (process.env.VERCEL) {
+        return NextResponse.json(
+          {
+            error:
+              "Server storage not configured: SUPABASE_SERVICE_ROLE_KEY is required on Vercel for Protected Video Vault uploads."
+          },
+          { status: 500 }
+        );
+      }
+
+      const tmpDir = path.join(PRIVATE_VIDEOS_DIR, "_tmp");
+      if (!fs.existsSync(PRIVATE_VIDEOS_DIR)) {
+        fs.mkdirSync(PRIVATE_VIDEOS_DIR, { recursive: true });
+      }
+      if (!fs.existsSync(tmpDir)) {
+        fs.mkdirSync(tmpDir, { recursive: true });
+      }
+
+      const safeTmpCheck = resolveSafePath(tmpDir, [`${safeUploadId}.part`]);
+      if (!safeTmpCheck.safe) {
+        return NextResponse.json({ error: safeTmpCheck.reason }, { status: 400 });
+      }
+      const tmpPath = safeTmpCheck.fullPath;
+
+      if (chunkIndex === 0) {
+        if (fs.existsSync(tmpPath)) {
+          fs.unlinkSync(tmpPath);
+        }
+        fs.writeFileSync(tmpPath, buffer);
+      } else {
+        if (!fs.existsSync(tmpPath)) {
+          return NextResponse.json({ error: "Upload session expired or missing part 0" }, { status: 409 });
+        }
+        const existingSize = fs.statSync(tmpPath).size;
+        if (existingSize + buffer.length > MAX_VIDEO_BYTES) {
+          try { fs.unlinkSync(tmpPath); } catch {}
+          return NextResponse.json({ error: "Video exceeds 250 MB maximum vault limit" }, { status: 413 });
+        }
+        fs.appendFileSync(tmpPath, buffer);
+      }
+
+      if (chunkIndex < totalChunks - 1) {
+        return NextResponse.json({
+          success: true,
+          completed: false,
+          chunkIndex,
+          totalChunks
+        });
+      }
+
+      const safeFinalCheck = resolveSafePath(PRIVATE_VIDEOS_DIR, [storedFileName]);
+      if (!safeFinalCheck.safe) {
+        return NextResponse.json({ error: safeFinalCheck.reason }, { status: 400 });
+      }
+      const finalPath = safeFinalCheck.fullPath;
+      fs.renameSync(tmpPath, finalPath);
+
+      fileSize = fs.statSync(finalPath).size;
+      storageBackend = await storeProtectedVideoFile(finalPath, storedFileName, mimeType);
+    }
 
     const expiresAt =
       expiresInDays > 0
@@ -172,7 +219,7 @@ export async function POST(req: NextRequest) {
       storageBackend,
       originalName: sanitizeString(originalName, 140),
       mimeType,
-      fileSize: stat.size,
+      fileSize,
       watermarkText: watermarkText || "Aston Holidays • Protected Stream",
       isActive: true,
       views: 0,
@@ -182,7 +229,7 @@ export async function POST(req: NextRequest) {
       createdAt: new Date().toISOString()
     };
 
-    Store.saveProtectedVideo(videoRecord);
+    await Store.saveProtectedVideo(videoRecord);
 
     const { fileName: _hiddenPath, passcodeHash: _hiddenHash, ...safeVideo } = videoRecord;
     return NextResponse.json(

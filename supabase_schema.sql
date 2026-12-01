@@ -65,6 +65,21 @@ CREATE TABLE IF NOT EXISTS public.resorts (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
+ALTER TABLE public.resorts ADD COLUMN IF NOT EXISTS types JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.resorts ADD COLUMN IF NOT EXISTS guest_types JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.resorts ADD COLUMN IF NOT EXISTS guest_type TEXT;
+ALTER TABLE public.resorts ADD COLUMN IF NOT EXISTS room_type TEXT;
+ALTER TABLE public.resorts ADD COLUMN IF NOT EXISTS price_range TEXT;
+ALTER TABLE public.resorts ADD COLUMN IF NOT EXISTS ambiance JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.resorts ADD COLUMN IF NOT EXISTS categories JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.resorts ADD COLUMN IF NOT EXISTS stay_type TEXT;
+ALTER TABLE public.resorts ADD COLUMN IF NOT EXISTS rooms_provided_type TEXT;
+ALTER TABLE public.resorts ADD COLUMN IF NOT EXISTS budget_category TEXT;
+ALTER TABLE public.resorts ADD COLUMN IF NOT EXISTS rates JSONB;
+ALTER TABLE public.resorts ADD COLUMN IF NOT EXISTS rooms_available_count TEXT;
+ALTER TABLE public.resorts ADD COLUMN IF NOT EXISTS dormitory_details TEXT;
+ALTER TABLE public.resorts ADD COLUMN IF NOT EXISTS curated_collections JSONB DEFAULT '[]'::jsonb;
+
 -- 3. Leads Table (Private CRM)
 CREATE TABLE IF NOT EXISTS public.leads (
   id TEXT PRIMARY KEY,
@@ -127,6 +142,11 @@ CREATE TABLE IF NOT EXISTS public.invoices (
   versions JSONB DEFAULT '[]'::jsonb,
   created_at TIMESTAMPTZ DEFAULT now()
 );
+
+ALTER TABLE public.invoices ADD COLUMN IF NOT EXISTS is_locked BOOLEAN DEFAULT false;
+ALTER TABLE public.invoices ADD COLUMN IF NOT EXISTS locked_reason TEXT;
+ALTER TABLE public.invoices ADD COLUMN IF NOT EXISTS version INTEGER DEFAULT 1;
+ALTER TABLE public.invoices ADD COLUMN IF NOT EXISTS versions JSONB DEFAULT '[]'::jsonb;
 
 -- 5. Site Settings (Public Read, Server-Only Write)
 CREATE TABLE IF NOT EXISTS public.site_settings (

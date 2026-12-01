@@ -2370,7 +2370,7 @@ export const Store = {
           .from("protected_videos")
           .select("*")
           .order("created_at", { ascending: false });
-        if (!error && Array.isArray(rows) && rows.length > 0) {
+        if (!error && Array.isArray(rows) && (rows.length > 0 || process.env.VERCEL)) {
           return rows.map((r: any) => ({
             id: r.id,
             shareId: r.share_id,
@@ -2408,7 +2408,7 @@ export const Store = {
     return list.find((v) => v.shareId === clean || v.id === clean) || Store.getProtectedVideoByShareId(clean);
   },
 
-  saveProtectedVideo(video: ProtectedVideo): ProtectedVideo {
+  async saveProtectedVideo(video: ProtectedVideo): Promise<ProtectedVideo> {
     const data = readData();
     if (!data.protectedVideos) data.protectedVideos = [];
     const idx = data.protectedVideos.findIndex((v) => v.id === video.id || v.shareId === video.shareId);
@@ -2419,58 +2419,97 @@ export const Store = {
       data.protectedVideos.unshift(updatedVideo);
     }
     saveData(data);
-    syncToSupabase("protected_videos", {
-      id: updatedVideo.id,
-      share_id: updatedVideo.shareId,
-      title: updatedVideo.title,
-      description: updatedVideo.description || null,
-      file_name: updatedVideo.fileName,
-      storage_backend: updatedVideo.storageBackend || "local",
-      original_name: updatedVideo.originalName,
-      mime_type: updatedVideo.mimeType,
-      file_size: updatedVideo.fileSize,
-      watermark_text: updatedVideo.watermarkText || null,
-      is_active: updatedVideo.isActive,
-      views: updatedVideo.views || 0,
-      blocked_attempts: updatedVideo.blockedAttempts || 0,
-      passcode_hash: updatedVideo.passcodeHash || null,
-      expires_at: updatedVideo.expiresAt || null,
-      created_at: updatedVideo.createdAt,
-      updated_at: updatedVideo.updatedAt
-    });
+
+    const client = getServerSupabase();
+    if (client) {
+      const { error } = await client.from("protected_videos").upsert(
+        {
+          id: updatedVideo.id,
+          share_id: updatedVideo.shareId,
+          title: updatedVideo.title,
+          description: updatedVideo.description || null,
+          file_name: updatedVideo.fileName,
+          storage_backend: updatedVideo.storageBackend || "local",
+          original_name: updatedVideo.originalName,
+          mime_type: updatedVideo.mimeType,
+          file_size: updatedVideo.fileSize,
+          watermark_text: updatedVideo.watermarkText || null,
+          is_active: updatedVideo.isActive,
+          views: updatedVideo.views || 0,
+          blocked_attempts: updatedVideo.blockedAttempts || 0,
+          passcode_hash: updatedVideo.passcodeHash || null,
+          expires_at: updatedVideo.expiresAt || null,
+          created_at: updatedVideo.createdAt,
+          updated_at: updatedVideo.updatedAt
+        },
+        { onConflict: "id" }
+      );
+      if (error && process.env.VERCEL) {
+        throw new Error(`Failed to persist video metadata to Supabase: ${error.message}`);
+      }
+    }
     return updatedVideo;
   },
 
-  incrementVideoView(shareId: string): void {
+  async incrementVideoView(shareId: string): Promise<void> {
     const data = readData();
-    if (!data.protectedVideos) return;
-    const video = data.protectedVideos.find((v) => v.shareId === shareId || v.id === shareId);
-    if (video) {
-      video.views = (video.views || 0) + 1;
+    const localVideo = (data.protectedVideos || []).find((v) => v.shareId === shareId || v.id === shareId);
+    if (localVideo) {
+      localVideo.views = (localVideo.views || 0) + 1;
       saveData(data);
-      syncToSupabase("protected_videos", { id: video.id, views: video.views });
+    }
+    const client = getServerSupabase();
+    if (client) {
+      try {
+        const { data: row } = await client
+          .from("protected_videos")
+          .select("id, views")
+          .eq("share_id", shareId)
+          .maybeSingle();
+        if (row?.id) {
+          await client
+            .from("protected_videos")
+            .update({ views: (Number(row.views) || 0) + 1 })
+            .eq("id", row.id);
+        }
+      } catch {}
     }
   },
 
-  incrementBlockedAttempt(shareId: string): void {
+  async incrementBlockedAttempt(shareId: string): Promise<void> {
     const data = readData();
-    if (!data.protectedVideos) return;
-    const video = data.protectedVideos.find((v) => v.shareId === shareId || v.id === shareId);
-    if (video) {
-      video.blockedAttempts = (video.blockedAttempts || 0) + 1;
+    const localVideo = (data.protectedVideos || []).find((v) => v.shareId === shareId || v.id === shareId);
+    if (localVideo) {
+      localVideo.blockedAttempts = (localVideo.blockedAttempts || 0) + 1;
       saveData(data);
-      syncToSupabase("protected_videos", { id: video.id, blocked_attempts: video.blockedAttempts });
+    }
+    const client = getServerSupabase();
+    if (client) {
+      try {
+        const { data: row } = await client
+          .from("protected_videos")
+          .select("id, blocked_attempts")
+          .eq("share_id", shareId)
+          .maybeSingle();
+        if (row?.id) {
+          await client
+            .from("protected_videos")
+            .update({ blocked_attempts: (Number(row.blocked_attempts) || 0) + 1 })
+            .eq("id", row.id);
+        }
+      } catch {}
     }
   },
 
   async deleteProtectedVideo(idOrShareId: string): Promise<boolean> {
-    const data = readData();
-    if (!data.protectedVideos) return false;
-    const target = data.protectedVideos.find((v) => v.id === idOrShareId || v.shareId === idOrShareId);
+    const target = await Store.getProtectedVideoByShareIdLive(idOrShareId);
     if (!target) return false;
 
-    data.protectedVideos = data.protectedVideos.filter((v) => v.id !== target.id);
-    saveData(data);
+    const data = readData();
+    if (data.protectedVideos) {
+      data.protectedVideos = data.protectedVideos.filter((v) => v.id !== target.id);
+      saveData(data);
+    }
     await deleteFromSupabase("protected_videos", target.id);
     await deleteProtectedVideoFile(target.fileName, target.storageBackend);
     return true;

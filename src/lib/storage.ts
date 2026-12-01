@@ -48,6 +48,11 @@ export async function storeResortImage(
   }
 
   // 2. Local filesystem fallback (dev / single-host writable disk)
+  if (process.env.VERCEL) {
+    throw new Error(
+      "Media upload failed: Supabase Storage is required on Vercel (verify SUPABASE_SERVICE_ROLE_KEY)."
+    );
+  }
   if (!fs.existsSync(LOCAL_RESORT_UPLOAD_DIR)) {
     fs.mkdirSync(LOCAL_RESORT_UPLOAD_DIR, { recursive: true });
   }
@@ -59,28 +64,111 @@ export async function storeResortImage(
   return `/uploads/resorts/${fileName}`;
 }
 
+export async function storeProtectedVideoBuffer(
+  fileBuffer: Buffer,
+  storedFileName: string,
+  mimeType: string
+): Promise<"supabase"> {
+  if (!supabaseAdmin) {
+    throw new Error("SUPABASE_SERVICE_ROLE_KEY is required for Supabase video storage.");
+  }
+  const bucketReady = await ensureBucket(PROTECTED_VIDEOS_BUCKET, false);
+  if (!bucketReady) {
+    throw new Error("Protected videos storage bucket is unavailable in Supabase.");
+  }
+  const { error } = await supabaseAdmin.storage
+    .from(PROTECTED_VIDEOS_BUCKET)
+    .upload(storedFileName, fileBuffer, {
+      contentType: mimeType,
+      upsert: true
+    });
+  if (error) {
+    throw new Error(`Supabase video upload failed: ${error.message}`);
+  }
+  return "supabase";
+}
+
+export async function storeProtectedVideoChunkToSupabase(
+  uploadId: string,
+  chunkIndex: number,
+  buffer: Buffer
+): Promise<void> {
+  if (!supabaseAdmin) {
+    throw new Error("SUPABASE_SERVICE_ROLE_KEY is required for Supabase chunked video uploads.");
+  }
+  const bucketReady = await ensureBucket(PROTECTED_VIDEOS_BUCKET, false);
+  if (!bucketReady) {
+    throw new Error("Protected videos storage bucket is unavailable in Supabase.");
+  }
+  const partPath = `_tmp/${uploadId}/part-${String(chunkIndex).padStart(4, "0")}`;
+  const { error } = await supabaseAdmin.storage
+    .from(PROTECTED_VIDEOS_BUCKET)
+    .upload(partPath, buffer, {
+      contentType: "application/octet-stream",
+      upsert: true
+    });
+  if (error) {
+    throw new Error(`Failed to upload video chunk ${chunkIndex + 1}: ${error.message}`);
+  }
+}
+
+export async function assembleProtectedVideoFromSupabase(
+  uploadId: string,
+  totalChunks: number,
+  storedFileName: string,
+  mimeType: string,
+  maxBytes: number
+): Promise<{ fileSize: number }> {
+  if (!supabaseAdmin) {
+    throw new Error("SUPABASE_SERVICE_ROLE_KEY is required for Supabase video assembly.");
+  }
+
+  const partPaths = Array.from(
+    { length: totalChunks },
+    (_, i) => `_tmp/${uploadId}/part-${String(i).padStart(4, "0")}`
+  );
+
+  try {
+    const buffers: Buffer[] = [];
+    let totalSize = 0;
+
+    for (let i = 0; i < partPaths.length; i++) {
+      const { data, error } = await supabaseAdmin.storage
+        .from(PROTECTED_VIDEOS_BUCKET)
+        .download(partPaths[i]);
+      if (error || !data) {
+        throw new Error(`Upload session expired or missing part ${i}`);
+      }
+      const partBuf = Buffer.from(await data.arrayBuffer());
+      totalSize += partBuf.length;
+      if (totalSize > maxBytes) {
+        throw new Error(`Video exceeds ${Math.round(maxBytes / (1024 * 1024))} MB maximum vault limit`);
+      }
+      buffers.push(partBuf);
+    }
+
+    const merged = Buffer.concat(buffers, totalSize);
+    await storeProtectedVideoBuffer(merged, storedFileName, mimeType);
+    return { fileSize: merged.length };
+  } finally {
+    try {
+      await supabaseAdmin.storage.from(PROTECTED_VIDEOS_BUCKET).remove(partPaths);
+    } catch {}
+  }
+}
+
 export async function storeProtectedVideoFile(
   localFilePath: string,
   storedFileName: string,
   mimeType: string
 ): Promise<"supabase" | "local"> {
   if (supabaseAdmin) {
-    const bucketReady = await ensureBucket(PROTECTED_VIDEOS_BUCKET, false);
-    if (bucketReady) {
-      const fileBuffer = fs.readFileSync(localFilePath);
-      const { error } = await supabaseAdmin.storage
-        .from(PROTECTED_VIDEOS_BUCKET)
-        .upload(storedFileName, fileBuffer, {
-          contentType: mimeType,
-          upsert: true
-        });
-      if (!error) {
-        try {
-          fs.unlinkSync(localFilePath);
-        } catch {}
-        return "supabase";
-      }
-    }
+    const fileBuffer = fs.readFileSync(localFilePath);
+    await storeProtectedVideoBuffer(fileBuffer, storedFileName, mimeType);
+    try {
+      fs.unlinkSync(localFilePath);
+    } catch {}
+    return "supabase";
   }
   return "local";
 }
@@ -92,6 +180,34 @@ export async function readProtectedVideoSlice(
   length: number
 ): Promise<{ buffer: Buffer; totalSize: number } | null> {
   if (storageBackend === "supabase" && supabaseAdmin) {
+    // Prefer HTTP Range read via short-lived signed URL so large videos do not download in full per chunk
+    try {
+      const { data: signed, error: signErr } = await supabaseAdmin.storage
+        .from(PROTECTED_VIDEOS_BUCKET)
+        .createSignedUrl(storedFileName, 60);
+      if (!signErr && signed?.signedUrl) {
+        const rangeEnd = start + Math.max(1, length) - 1;
+        const res = await fetch(signed.signedUrl, {
+          headers: { Range: `bytes=${start}-${rangeEnd}` },
+          cache: "no-store"
+        });
+        if (res.status === 416) return null;
+        if (res.status === 206) {
+          const contentRange = res.headers.get("content-range") || "";
+          const totalMatch = contentRange.match(/\/(\d+)$/);
+          const sliceBuf = Buffer.from(await res.arrayBuffer());
+          const totalSize = totalMatch ? Number(totalMatch[1]) : start + sliceBuf.length;
+          return { buffer: sliceBuf, totalSize };
+        }
+        if (res.status === 200) {
+          const fullBuf = Buffer.from(await res.arrayBuffer());
+          if (start >= fullBuf.length) return null;
+          const end = Math.min(fullBuf.length, start + length);
+          return { buffer: fullBuf.subarray(start, end), totalSize: fullBuf.length };
+        }
+      }
+    } catch {}
+
     const { data, error } = await supabaseAdmin.storage
       .from(PROTECTED_VIDEOS_BUCKET)
       .download(storedFileName);

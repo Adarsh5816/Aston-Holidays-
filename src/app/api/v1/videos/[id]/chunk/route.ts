@@ -23,7 +23,7 @@ export async function GET(
 
   const toolCheck = isDownloaderToolRequest(req);
   if (toolCheck.blocked) {
-    Store.incrementBlockedAttempt(video.shareId);
+    await Store.incrementBlockedAttempt(video.shareId);
     return new NextResponse(toolCheck.reason || "Forbidden", { status: 403 });
   }
 
@@ -38,7 +38,7 @@ export async function GET(
   const ticket = req.nextUrl.searchParams.get("t");
   const verification = verifyPlaybackTicket(req, video.shareId, ticket);
   if (!verification.valid || !verification.keyBuf || !verification.cipher) {
-    Store.incrementBlockedAttempt(video.shareId);
+    await Store.incrementBlockedAttempt(video.shareId);
     return new NextResponse(verification.reason || "Unauthorized stream access", { status: 401 });
   }
 

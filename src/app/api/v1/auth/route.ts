@@ -84,11 +84,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
     }
 
-    if (!process.env.AUTH_SESSION_SECRET || process.env.AUTH_SESSION_SECRET.trim().length < 16) {
+    if (
+      process.env.NODE_ENV === "production" &&
+      (!process.env.AUTH_SESSION_SECRET || process.env.AUTH_SESSION_SECRET.trim().length < 16)
+    ) {
       return NextResponse.json(
         {
           error:
-            "Server configuration incomplete: AUTH_SESSION_SECRET (min 16 chars) must be set in .env.local or Vercel environment variables."
+            "Server configuration incomplete: AUTH_SESSION_SECRET (min 16 chars) must be set in environment variables."
         },
         { status: 500 }
       );

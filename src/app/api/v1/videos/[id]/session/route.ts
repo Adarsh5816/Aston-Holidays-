@@ -35,7 +35,7 @@ export async function POST(
   // Block SaveFrom.net, yt-dlp, curl, wget, IDM, and cross-origin scrapers
   const botCheck = isDownloaderToolRequest(req);
   if (botCheck.blocked) {
-    Store.incrementBlockedAttempt(video.shareId);
+    await Store.incrementBlockedAttempt(video.shareId);
     return NextResponse.json(
       { error: botCheck.reason || "Automated downloaders and external scrapers are blocked" },
       { status: 403 }
@@ -82,7 +82,7 @@ export async function POST(
     cipherMode
   );
 
-  Store.incrementVideoView(video.shareId);
+  await Store.incrementVideoView(video.shareId);
 
   const response = NextResponse.json(
     {

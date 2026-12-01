@@ -79,7 +79,7 @@ export async function PATCH(
           : existing.expiresAt
     };
 
-    Store.saveProtectedVideo(updated);
+    await Store.saveProtectedVideo(updated);
     const { fileName: _hiddenPath, passcodeHash: _hiddenHash, ...safe } = updated;
 
     return NextResponse.json({
