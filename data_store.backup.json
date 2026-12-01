@@ -5382,6 +5382,18 @@
       "durationMs": 16,
       "status": "success",
       "summary": "Recommendation query matched 8 resorts for Ananya Sharma"
+    },
+    {
+      "id": "log-1795644543597-fcxj4",
+      "timestamp": "2026-11-25T22:09:03.597Z",
+      "type": "inbound_recommend",
+      "method": "POST",
+      "endpoint": "/api/v1/recommend",
+      "clientIp": "::1",
+      "statusCode": 200,
+      "durationMs": 28,
+      "status": "success",
+      "summary": "Recommendation query matched 8 resorts for Ananya Sharma"
     }
   ],
   "packages": [
@@ -6899,5 +6911,6 @@
   },
   "typography": {
     "footerLogoColor": "white"
-  }
+  },
+  "protectedVideos": []
 }

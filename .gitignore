@@ -37,4 +37,5 @@ next-env.d.ts
 
 # Ignore videos larger than 100MB
 # public/videos/*
+/private_videos/
 

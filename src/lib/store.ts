@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { Resort, Lead, Invoice, FilterParams, User, SiteSettings, IntegrationConfig, ApiAuditLog, HolidayPackage, BlogPost, ClientReview, PackageItineraryBooking, ResortApiConnection, LiveRoomAvailability, ResortBookingRequest, ResortSyncLog, CustomTaxonomies, SiteTypographyConfig, PageFontSetting } from "./types";
+import { Resort, Lead, Invoice, FilterParams, User, SiteSettings, IntegrationConfig, ApiAuditLog, HolidayPackage, BlogPost, ClientReview, PackageItineraryBooking, ResortApiConnection, LiveRoomAvailability, ResortBookingRequest, ResortSyncLog, CustomTaxonomies, SiteTypographyConfig, PageFontSetting, ProtectedVideo } from "./types";
 import { initialResorts } from "@/data/resorts";
 import { initialPackages, initialBlogs, initialReviews } from "@/data/content";
 import { supabase } from "./supabase";
@@ -318,6 +318,7 @@ interface DataStoreSchema {
   liveAvailability: LiveRoomAvailability[];
   taxonomies?: CustomTaxonomies;
   typography?: SiteTypographyConfig;
+  protectedVideos?: ProtectedVideo[];
 }
 
 const STORE_PATH = path.join(process.cwd(), "data_store.json");
@@ -875,7 +876,8 @@ function readData(): DataStoreSchema {
         resortSyncLogs: parsed.resortSyncLogs || initialResortSyncLogs,
         liveAvailability: parsed.liveAvailability || initialLiveAvailability,
         taxonomies: parsed.taxonomies || defaultTaxonomies,
-        typography: parsed.typography || defaultTypography
+        typography: parsed.typography || defaultTypography,
+        protectedVideos: parsed.protectedVideos || []
       };
       return data;
     } catch (parseErr) {
@@ -901,7 +903,8 @@ function readData(): DataStoreSchema {
             resortSyncLogs: parsedBackup.resortSyncLogs || initialResortSyncLogs,
             liveAvailability: parsedBackup.liveAvailability || initialLiveAvailability,
             taxonomies: parsedBackup.taxonomies || defaultTaxonomies,
-            typography: parsedBackup.typography || defaultTypography
+            typography: parsedBackup.typography || defaultTypography,
+            protectedVideos: parsedBackup.protectedVideos || []
           };
         } catch {}
       }
@@ -926,7 +929,8 @@ function readData(): DataStoreSchema {
     resortSyncLogs: initialResortSyncLogs,
     liveAvailability: initialLiveAvailability,
     taxonomies: defaultTaxonomies,
-    typography: defaultTypography
+    typography: defaultTypography,
+    protectedVideos: []
   };
   if (!fs.existsSync(STORE_PATH)) {
     saveData(defaultData);
@@ -2170,5 +2174,67 @@ export const Store = {
       resortsCount: data.resorts.length,
       invoicesCount: data.invoices.length
     };
+  },
+
+  // Protected Anti-Download Video Vault
+  getProtectedVideos(): ProtectedVideo[] {
+    return readData().protectedVideos || [];
+  },
+
+  getProtectedVideoByShareId(shareIdOrId: string): ProtectedVideo | undefined {
+    const clean = shareIdOrId.trim();
+    const list = readData().protectedVideos || [];
+    return list.find((v) => v.shareId === clean || v.id === clean);
+  },
+
+  saveProtectedVideo(video: ProtectedVideo): ProtectedVideo {
+    const data = readData();
+    if (!data.protectedVideos) data.protectedVideos = [];
+    const idx = data.protectedVideos.findIndex((v) => v.id === video.id || v.shareId === video.shareId);
+    if (idx >= 0) {
+      data.protectedVideos[idx] = { ...data.protectedVideos[idx], ...video, updatedAt: new Date().toISOString() };
+    } else {
+      data.protectedVideos.unshift(video);
+    }
+    saveData(data);
+    return video;
+  },
+
+  incrementVideoView(shareId: string): void {
+    const data = readData();
+    if (!data.protectedVideos) return;
+    const video = data.protectedVideos.find((v) => v.shareId === shareId || v.id === shareId);
+    if (video) {
+      video.views = (video.views || 0) + 1;
+      saveData(data);
+    }
+  },
+
+  incrementBlockedAttempt(shareId: string): void {
+    const data = readData();
+    if (!data.protectedVideos) return;
+    const video = data.protectedVideos.find((v) => v.shareId === shareId || v.id === shareId);
+    if (video) {
+      video.blockedAttempts = (video.blockedAttempts || 0) + 1;
+      saveData(data);
+    }
+  },
+
+  deleteProtectedVideo(idOrShareId: string): boolean {
+    const data = readData();
+    if (!data.protectedVideos) return false;
+    const target = data.protectedVideos.find((v) => v.id === idOrShareId || v.shareId === idOrShareId);
+    if (!target) return false;
+
+    data.protectedVideos = data.protectedVideos.filter((v) => v.id !== target.id);
+    saveData(data);
+
+    try {
+      const filePath = path.join(process.cwd(), "private_videos", target.fileName);
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+    } catch {}
+    return true;
   }
 };

@@ -19,7 +19,8 @@ import {
   Compass,
   Network,
   Menu,
-  X
+  X,
+  Video
 } from "lucide-react";
 import { User } from "@/lib/types";
 
@@ -63,6 +64,7 @@ export default function AdminSidebar() {
     { label: "Invoices & Vouchers", href: "/admin/invoices", icon: ReceiptText },
     { label: "Leads CRM", href: "/admin/leads", icon: Users },
     { label: "Resort Inventory", href: "/admin/resorts", icon: Building2 },
+    { label: "Protected Video Vault", href: "/admin/videos", icon: Video },
     { label: "Site Customizer", href: "/admin/customizer", icon: Palette },
     { label: "Developer Hub", href: "/admin/dev", icon: Terminal },
     { label: "Integration Guide", href: "/admin/help", icon: HelpCircle },

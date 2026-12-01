@@ -668,3 +668,22 @@ export interface ResortSyncLog {
   message: string;
   details?: any;
 }
+
+export interface ProtectedVideo {
+  id: string;
+  shareId: string;
+  title: string;
+  description?: string;
+  fileName: string; // Stored strictly inside private_videos/, never public/
+  originalName: string;
+  mimeType: string;
+  fileSize: number;
+  watermarkText?: string;
+  isActive: boolean;
+  views: number;
+  blockedAttempts: number;
+  passcode?: string;
+  expiresAt?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
