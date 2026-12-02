@@ -2404,8 +2404,59 @@ export const Store = {
 
   async getProtectedVideoByShareIdLive(shareIdOrId: string): Promise<ProtectedVideo | undefined> {
     const clean = shareIdOrId.trim();
-    const list = await Store.getProtectedVideosLive();
-    return list.find((v) => v.shareId === clean || v.id === clean) || Store.getProtectedVideoByShareId(clean);
+    if (!/^[a-zA-Z0-9_-]{3,80}$/.test(clean)) {
+      return undefined;
+    }
+    const client = getServerSupabase();
+    if (client) {
+      try {
+        const { data: r, error } = await client
+          .from("protected_videos")
+          .select("*")
+          .or(`share_id.eq.${clean},id.eq.${clean}`)
+          .maybeSingle();
+        if (!error && r) {
+          return {
+            id: r.id,
+            shareId: r.share_id,
+            title: r.title,
+            description: r.description || undefined,
+            fileName: r.file_name,
+            storageBackend: r.storage_backend || "local",
+            originalName: r.original_name,
+            mimeType: r.mime_type,
+            fileSize: Number(r.file_size) || 0,
+            watermarkText: r.watermark_text || undefined,
+            isActive: r.is_active !== false,
+            views: Number(r.views) || 0,
+            blockedAttempts: Number(r.blocked_attempts) || 0,
+            passcodeHash: r.passcode_hash || undefined,
+            expiresAt: r.expires_at || undefined,
+            createdAt: r.created_at,
+            updatedAt: r.updated_at
+          };
+        }
+      } catch {}
+    }
+    return Store.getProtectedVideoByShareId(clean);
+  },
+
+  async incrementVideoViewDirect(id: string, shareId: string, currentViews: number): Promise<void> {
+    const data = readData();
+    const localVideo = (data.protectedVideos || []).find((v) => v.shareId === shareId || v.id === id);
+    if (localVideo) {
+      localVideo.views = (localVideo.views || 0) + 1;
+      saveData(data);
+    }
+    const client = getServerSupabase();
+    if (client) {
+      try {
+        await client
+          .from("protected_videos")
+          .update({ views: (Number(currentViews) || 0) + 1 })
+          .eq("id", id);
+      } catch {}
+    }
   },
 
   async saveProtectedVideo(video: ProtectedVideo): Promise<ProtectedVideo> {

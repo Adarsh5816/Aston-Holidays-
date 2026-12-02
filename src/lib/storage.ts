@@ -180,13 +180,49 @@ export async function readProtectedVideoSlice(
   length: number
 ): Promise<{ buffer: Buffer; totalSize: number } | null> {
   if (storageBackend === "supabase" && supabaseAdmin) {
-    // Prefer HTTP Range read via short-lived signed URL so large videos do not download in full per chunk
+    const rangeEnd = start + Math.max(1, length) - 1;
+    const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || "").replace(/\/+$/, "");
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+
+    // 1. Direct authenticated HTTP Range request (single round-trip, skips createSignedUrl call)
+    if (supabaseUrl && serviceKey) {
+      try {
+        const encodedObj = storedFileName
+          .split("/")
+          .map((seg) => encodeURIComponent(seg))
+          .join("/");
+        const directUrl = `${supabaseUrl}/storage/v1/object/authenticated/${PROTECTED_VIDEOS_BUCKET}/${encodedObj}`;
+        const res = await fetch(directUrl, {
+          headers: {
+            Authorization: `Bearer ${serviceKey}`,
+            apikey: serviceKey,
+            Range: `bytes=${start}-${rangeEnd}`
+          },
+          cache: "no-store"
+        });
+        if (res.status === 416) return null;
+        if (res.status === 206) {
+          const contentRange = res.headers.get("content-range") || "";
+          const totalMatch = contentRange.match(/\/(\d+)$/);
+          const sliceBuf = Buffer.from(await res.arrayBuffer());
+          const totalSize = totalMatch ? Number(totalMatch[1]) : start + sliceBuf.length;
+          return { buffer: sliceBuf, totalSize };
+        }
+        if (res.status === 200) {
+          const fullBuf = Buffer.from(await res.arrayBuffer());
+          if (start >= fullBuf.length) return null;
+          const end = Math.min(fullBuf.length, start + length);
+          return { buffer: fullBuf.subarray(start, end), totalSize: fullBuf.length };
+        }
+      } catch {}
+    }
+
+    // 2. Fallback: short-lived signed URL Range request
     try {
       const { data: signed, error: signErr } = await supabaseAdmin.storage
         .from(PROTECTED_VIDEOS_BUCKET)
         .createSignedUrl(storedFileName, 60);
       if (!signErr && signed?.signedUrl) {
-        const rangeEnd = start + Math.max(1, length) - 1;
         const res = await fetch(signed.signedUrl, {
           headers: { Range: `bytes=${start}-${rangeEnd}` },
           cache: "no-store"

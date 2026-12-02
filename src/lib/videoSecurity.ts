@@ -4,7 +4,7 @@ import { NextRequest } from "next/server";
 import { resolveSafePath, timingSafeCompare } from "./security";
 
 export const PRIVATE_VIDEOS_DIR = path.join(process.cwd(), "private_videos");
-export const VIDEO_STREAM_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MB encrypted chunks
+export const VIDEO_STREAM_CHUNK_SIZE = 1024 * 1024; // 1 MB encrypted chunks for fast startup
 export const VIDEO_SESSION_TTL_MS = 10 * 60 * 1000; // 10-minute ephemeral ticket window
 
 declare global {
@@ -132,6 +132,8 @@ interface TicketPayload {
   ch: string;
   kh: string;
   c: "aes-256-gcm" | "sha256-ctr";
+  fn?: string;
+  sb?: "supabase" | "local";
 }
 
 export function getVideoCookieName(shareId: string): string {
@@ -142,7 +144,9 @@ export function getVideoCookieName(shareId: string): string {
 export function createPlaybackSession(
   shareId: string,
   userAgent: string | null,
-  cipher: "aes-256-gcm" | "sha256-ctr"
+  cipher: "aes-256-gcm" | "sha256-ctr",
+  fileName?: string,
+  storageBackend?: "supabase" | "local"
 ): SignedPlaybackSession {
   const secret = getVaultSecret();
   const cookieToken = crypto.randomBytes(24).toString("base64url");
@@ -159,7 +163,9 @@ export function createPlaybackSession(
     ua: hashUserAgent(userAgent),
     ch: crypto.createHash("sha256").update(cookieToken).digest("hex").slice(0, 24),
     kh: keyBuf.toString("hex"),
-    c: cipher
+    c: cipher,
+    ...(fileName ? { fn: fileName } : {}),
+    ...(storageBackend ? { sb: storageBackend } : {})
   };
 
   const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
@@ -187,6 +193,8 @@ export function verifyPlaybackTicket(
   reason?: string;
   keyBuf?: Buffer;
   cipher?: "aes-256-gcm" | "sha256-ctr";
+  fileName?: string;
+  storageBackend?: "supabase" | "local";
 } {
   if (!ticket || !ticket.includes(".")) {
     return { valid: false, reason: "Missing playback ticket" };
@@ -251,7 +259,9 @@ export function verifyPlaybackTicket(
   return {
     valid: true,
     keyBuf: Buffer.from(payload.kh, "hex"),
-    cipher: payload.c
+    cipher: payload.c,
+    fileName: payload.fn,
+    storageBackend: payload.sb
   };
 }
 

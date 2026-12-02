@@ -4,6 +4,7 @@ import { hashPassword, requireAuth } from "@/lib/auth";
 import { parseWithSchema, videoPatchSchema } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 export async function GET(
   _req: NextRequest,

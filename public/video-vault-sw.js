@@ -172,9 +172,9 @@ async function getPlainChunk(session, chunkIndex) {
     const buf = new Uint8Array(await res.arrayBuffer());
     const plain = await decryptChunk(buf, session, chunkIndex);
 
-    // Bounded in-memory LRU cache (~16 chunks = 32 MB max)
+    // Bounded in-memory LRU cache (~32 chunks = 32 MB max)
     session.cache.set(chunkIndex, plain);
-    if (session.cache.size > 16) {
+    if (session.cache.size > 32) {
       const oldestKey = session.cache.keys().next().value;
       if (oldestKey !== undefined) {
         session.cache.delete(oldestKey);
@@ -192,9 +192,11 @@ async function getPlainChunk(session, chunkIndex) {
 }
 
 function prefetchNextChunk(session, currentIndex) {
-  const next = currentIndex + 1;
-  if (next < session.totalChunks && !session.cache.has(next) && !session.inFlight.has(next)) {
-    getPlainChunk(session, next).catch(() => {});
+  for (let offset = 1; offset <= 2; offset++) {
+    const next = currentIndex + offset;
+    if (next < session.totalChunks && !session.cache.has(next) && !session.inFlight.has(next)) {
+      getPlainChunk(session, next).catch(() => {});
+    }
   }
 }
 
@@ -325,7 +327,7 @@ self.addEventListener("message", (event) => {
             ["decrypt"]
           );
         }
-        activeStreams.set(data.streamToken, {
+        const sessionObj = {
           shareId: data.shareId,
           ticket: data.ticket,
           keyBytes,
@@ -337,7 +339,13 @@ self.addEventListener("message", (event) => {
           mimeType: data.mimeType,
           cache: new Map(),
           inFlight: new Map()
-        });
+        };
+        activeStreams.set(data.streamToken, sessionObj);
+        // Immediately warm opening chunks in parallel before <video> fires its first Range request
+        getPlainChunk(sessionObj, 0).catch(() => {});
+        if (sessionObj.totalChunks > 1) {
+          getPlainChunk(sessionObj, 1).catch(() => {});
+        }
         if (port) port.postMessage({ ok: true });
       } catch (err) {
         if (port) port.postMessage({ ok: false, error: err && err.message ? err.message : "SW init failed" });

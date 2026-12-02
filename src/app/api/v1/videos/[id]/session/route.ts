@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { Store } from "@/lib/store";
 import { verifyPassword } from "@/lib/auth";
 import { checkRateLimitDistributed, getClientIp } from "@/lib/security";
@@ -10,21 +10,26 @@ import {
 } from "@/lib/videoSecurity";
 
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const video = await Store.getProtectedVideoByShareIdLive(id);
+  const clientIp = getClientIp(req);
+
+  // Run video lookup, rate-limit check, and request body parse in parallel
+  const [video, rl, body] = await Promise.all([
+    Store.getProtectedVideoByShareIdLive(id),
+    checkRateLimitDistributed(`vid-sess:${id}:${clientIp}`, 20, 60),
+    req.json().catch(() => ({} as { passcode?: string; supportsSubtle?: boolean }))
+  ]);
 
   if (!video) {
     return NextResponse.json({ error: "Protected video not found" }, { status: 404 });
   }
 
-  // Rate limit session handshakes (prevents passcode brute-force & scraper flooding)
-  const clientIp = getClientIp(req);
-  const rl = await checkRateLimitDistributed(`vid-sess:${id}:${clientIp}`, 20, 60);
   if (rl.limited) {
     return NextResponse.json(
       { error: "Too many playback requests. Try again shortly." },
@@ -35,7 +40,7 @@ export async function POST(
   // Block SaveFrom.net, yt-dlp, curl, wget, IDM, and cross-origin scrapers
   const botCheck = isDownloaderToolRequest(req);
   if (botCheck.blocked) {
-    await Store.incrementBlockedAttempt(video.shareId);
+    after(() => Store.incrementBlockedAttempt(video.shareId));
     return NextResponse.json(
       { error: botCheck.reason || "Automated downloaders and external scrapers are blocked" },
       { status: 403 }
@@ -53,13 +58,8 @@ export async function POST(
     return NextResponse.json({ error: "This shared video link has expired" }, { status: 410 });
   }
 
-  let body: { passcode?: string; supportsSubtle?: boolean } = {};
-  try {
-    body = await req.json();
-  } catch {}
-
   if (video.passcodeHash && video.passcodeHash.trim().length > 0) {
-    const entered = String(body.passcode || "").trim();
+    const entered = String(body?.passcode || "").trim();
     if (!verifyPassword(entered, video.passcodeHash)) {
       return NextResponse.json(
         { error: "Incorrect access passcode", requiresPasscode: true },
@@ -68,21 +68,27 @@ export async function POST(
     }
   }
 
-  const probe = await readProtectedVideoSlice(video.fileName, video.storageBackend, 0, 1);
-  if (!probe) {
-    return NextResponse.json({ error: "Video media file missing from vault" }, { status: 404 });
+  let fileSize = Number(video.fileSize) || 0;
+  if (!fileSize) {
+    const probe = await readProtectedVideoSlice(video.fileName, video.storageBackend, 0, 1);
+    if (!probe) {
+      return NextResponse.json({ error: "Video media file missing from vault" }, { status: 404 });
+    }
+    fileSize = probe.totalSize;
   }
 
-  const totalChunks = Math.max(1, Math.ceil(probe.totalSize / VIDEO_STREAM_CHUNK_SIZE));
-  const cipherMode = body.supportsSubtle ? "aes-256-gcm" : "sha256-ctr";
+  const totalChunks = Math.max(1, Math.ceil(fileSize / VIDEO_STREAM_CHUNK_SIZE));
+  const cipherMode = body?.supportsSubtle ? "aes-256-gcm" : "sha256-ctr";
 
   const session = createPlaybackSession(
     video.shareId,
     req.headers.get("user-agent"),
-    cipherMode
+    cipherMode,
+    video.fileName,
+    video.storageBackend || "local"
   );
 
-  await Store.incrementVideoView(video.shareId);
+  after(() => Store.incrementVideoViewDirect(video.id, video.shareId, video.views || 0));
 
   const response = NextResponse.json(
     {
@@ -91,7 +97,7 @@ export async function POST(
       cipher: session.cipher,
       chunkSize: VIDEO_STREAM_CHUNK_SIZE,
       totalChunks,
-      fileSize: probe.totalSize,
+      fileSize,
       mimeType: video.mimeType,
       expiresAt: session.expiresAt
     },

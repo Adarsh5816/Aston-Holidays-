@@ -57,10 +57,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-async function registerServiceWorkerStream(
-  shareId: string,
-  sess: StreamSessionPayload
-): Promise<{ url: string; streamToken: string } | null> {
+async function ensureServiceWorkerReady(): Promise<ServiceWorker | null> {
   if (typeof window === "undefined" || !("serviceWorker" in navigator)) {
     return null;
   }
@@ -70,7 +67,7 @@ async function registerServiceWorkerStream(
 
     await Promise.race([
       navigator.serviceWorker.ready,
-      new Promise((_, reject) => setTimeout(() => reject(new Error("SW ready timeout")), 2500))
+      new Promise((_, reject) => setTimeout(() => reject(new Error("SW ready timeout")), 4500))
     ]);
 
     if (!navigator.serviceWorker.controller) {
@@ -78,7 +75,7 @@ async function registerServiceWorkerStream(
         const timer = setTimeout(() => {
           navigator.serviceWorker.removeEventListener("controllerchange", onCtrl);
           reject(new Error("SW controller timeout"));
-        }, 2000);
+        }, 4000);
         const onCtrl = () => {
           if (navigator.serviceWorker.controller) {
             clearTimeout(timer);
@@ -90,7 +87,19 @@ async function registerServiceWorkerStream(
       });
     }
 
-    const controller = navigator.serviceWorker.controller;
+    return navigator.serviceWorker.controller;
+  } catch {
+    return null;
+  }
+}
+
+async function registerServiceWorkerStream(
+  shareId: string,
+  sess: StreamSessionPayload,
+  prewarmPromise?: Promise<ServiceWorker | null>
+): Promise<{ url: string; streamToken: string } | null> {
+  try {
+    const controller = (await (prewarmPromise || ensureServiceWorkerReady())) || navigator.serviceWorker?.controller || null;
     if (!controller) return null;
 
     const streamToken =
@@ -100,7 +109,7 @@ async function registerServiceWorkerStream(
 
     const ack = await new Promise<{ ok: boolean }>((resolve, reject) => {
       const channel = new MessageChannel();
-      const timer = setTimeout(() => reject(new Error("SW register timeout")), 1500);
+      const timer = setTimeout(() => reject(new Error("SW register timeout")), 2000);
       channel.port1.onmessage = (evt) => {
         clearTimeout(timer);
         resolve(evt.data || { ok: false });
@@ -132,22 +141,44 @@ async function registerServiceWorkerStream(
   }
 }
 
-export default function ProtectedVideoPlayer({ shareId }: { shareId: string }) {
+export default function ProtectedVideoPlayer({
+  shareId,
+  initialMeta,
+  initialError
+}: {
+  shareId: string;
+  initialMeta?: VideoMeta | null;
+  initialError?: string | null;
+}) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const blobUrlRef = useRef<string | null>(null);
   const swTokenRef = useRef<string | null>(null);
+  const swPrewarmRef = useRef<Promise<ServiceWorker | null> | null>(null);
   const activeSessionRef = useRef<StreamSessionPayload | null>(null);
   const usedSwFallbackRef = useRef<boolean>(false);
   const autoplayAttemptedRef = useRef<boolean>(false);
   const userExitedFullscreenRef = useRef<boolean>(false);
   const hideControlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [meta, setMeta] = useState<VideoMeta | null>(null);
+  const [meta, setMeta] = useState<VideoMeta | null>(initialMeta ?? null);
   const [status, setStatus] = useState<
     "loading_meta" | "passcode" | "buffering" | "ready" | "error"
-  >("loading_meta");
-  const [errorMsg, setErrorMsg] = useState<string>("");
+  >(() => {
+    if (initialError) return "error";
+    if (initialMeta) {
+      if (!initialMeta.isActive || initialMeta.isExpired) return "error";
+      if (initialMeta.requiresPasscode) return "passcode";
+      return "buffering";
+    }
+    return "loading_meta";
+  });
+  const [errorMsg, setErrorMsg] = useState<string>(() => {
+    if (initialError) return initialError;
+    if (initialMeta && !initialMeta.isActive) return "Access to this video has been paused by the owner.";
+    if (initialMeta && initialMeta.isExpired) return "This shared video link has expired.";
+    return "";
+  });
   const [passcodeInput, setPasscodeInput] = useState<string>("");
   const [passcodeError, setPasscodeError] = useState<string>("");
   const [bufferProgress, setBufferProgress] = useState<number>(0);
@@ -326,7 +357,7 @@ export default function ProtectedVideoPlayer({ shareId }: { shareId: string }) {
 
         const decryptedParts: Uint8Array[] = new Array(sess.totalChunks);
         let completed = 0;
-        const concurrency = Math.min(6, sess.totalChunks);
+        const concurrency = Math.min(8, sess.totalChunks);
         let nextIndex = 0;
 
         const worker = async () => {
@@ -394,6 +425,10 @@ export default function ProtectedVideoPlayer({ shareId }: { shareId: string }) {
         autoplayAttemptedRef.current = false;
         usedSwFallbackRef.current = false;
 
+        if (!swPrewarmRef.current) {
+          swPrewarmRef.current = ensureServiceWorkerReady();
+        }
+
         const subtleSupported = supportsWebCryptoSubtle();
         const sessRes = await fetch(`/api/v1/videos/${encodeURIComponent(shareId)}/session`, {
           method: "POST",
@@ -423,7 +458,7 @@ export default function ProtectedVideoPlayer({ shareId }: { shareId: string }) {
           ticket: sessData.ticket,
           keyB64: sessData.keyB64,
           cipher: sessData.cipher,
-          chunkSize: Number(sessData.chunkSize) || 2 * 1024 * 1024,
+          chunkSize: Number(sessData.chunkSize) || 1024 * 1024,
           totalChunks: Number(sessData.totalChunks) || 1,
           fileSize: Number(sessData.fileSize) || 0,
           mimeType: sessData.mimeType || "video/mp4"
@@ -434,7 +469,11 @@ export default function ProtectedVideoPlayer({ shareId }: { shareId: string }) {
         tryEnterFullscreen();
 
         // Try progressive chunked streaming via Service Worker first (starts playing while loading)
-        const swStream = await registerServiceWorkerStream(shareId, sess);
+        const swStream = await registerServiceWorkerStream(
+          shareId,
+          sess,
+          swPrewarmRef.current || undefined
+        );
         if (swStream) {
           swTokenRef.current = swStream.streamToken;
           setIsStreamingLive(true);
@@ -489,9 +528,29 @@ export default function ProtectedVideoPlayer({ shareId }: { shareId: string }) {
     }
   }, [wakeControls]);
 
-  // Initial load of metadata
+  // Initial load of metadata (skips extra API hop when server-provided initialMeta is present)
   useEffect(() => {
     let active = true;
+    swPrewarmRef.current = ensureServiceWorkerReady();
+
+    if (initialError) {
+      return () => {
+        active = false;
+      };
+    }
+
+    if (initialMeta) {
+      if (!initialMeta.isActive || initialMeta.isExpired || initialMeta.requiresPasscode) {
+        return () => {
+          active = false;
+        };
+      }
+      startEncryptedStream();
+      return () => {
+        active = false;
+      };
+    }
+
     const loadMeta = async () => {
       try {
         const res = await fetch(`/api/v1/videos/${encodeURIComponent(shareId)}`, {
@@ -535,7 +594,7 @@ export default function ProtectedVideoPlayer({ shareId }: { shareId: string }) {
     return () => {
       active = false;
     };
-  }, [shareId, startEncryptedStream]);
+  }, [initialError, initialMeta, shareId, startEncryptedStream]);
 
   const handleStageTap = async () => {
     wakeControls();
